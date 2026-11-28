@@ -229,7 +229,7 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
             while (System.currentTimeMillis() < deadline) {
                 if (inputStream.available() > 0) {
                     val b = inputStream.read()
-                    if (b == -1) break
+                    if (b == -1) throw java.io.IOException("Adapter input stream closed (EOF)")
                     _lastByteReceivedMs = System.currentTimeMillis()
                     val c = b.toChar()
                     when {
