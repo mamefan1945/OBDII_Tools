@@ -166,7 +166,7 @@ class DeepScanViewModel @Inject constructor(
                     isScanning = true,
                     phase = if (!connectedVehicle?.vin.isNullOrBlank()) "VIN reused — discovering ECUs on CAN bus…" else "Discovering ECUs on CAN bus…",
                     vehicleVin = connectedVehicle?.vin,
-                    vehicleVinSource = connectedVehicle?.vin?.let { "Shared connection VIN reader (${connectedVehicle.source})" },
+                    vehicleVinSource = connectedVehicle?.let { "Shared connection VIN reader (${it.source})" },
                     vehicleMake = connectedVehicle?.make,
                     vehicleModel = connectedVehicle?.model,
                     vehicleYear = connectedVehicle?.year,
