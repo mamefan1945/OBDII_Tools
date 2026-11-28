@@ -247,6 +247,21 @@ object AllPidDefinitions {
             bytes(r, 2).takeIf { it.size >= 2 }?.let { (it[0] * 256 + it[1]) / 128f - 210f }
         },
 
+        // ── Additional standard Mode 01 PIDs confirmed by Deep Scan ────
+        // PID 32: ((A * 256 + B) - 32767) / 4 Pa.
+        pid("0132", "Evaporative System Vapor Pressure", "EVAP Pressure", PidCategory.AIR_PRESSURE, "Pa", -8192f, 8191.75f) { r ->
+            bytes(r, 2).takeIf { it.size >= 2 }?.let { ((it[0] * 256 + it[1]) - 32767) / 4f }
+        },
+        // PID 34 returns four bytes; the first two encode equivalence ratio.
+        // The final two encode sensor voltage and are retained in the raw report.
+        pid("0134", "O2 Sensor 1 Equivalence Ratio", "O2 Lambda 1", PidCategory.OXYGEN, "λ", 0f, 2f) { r ->
+            bytes(r, 4).takeIf { it.size >= 4 }?.let { (it[0] * 256 + it[1]) / 32768f }
+        },
+        // State-encoded fuel type. The raw hexadecimal response remains in the report.
+        pid("0151", "Fuel Type Code (SAE J1979)", "Fuel Type", PidCategory.FUEL, "code", 0f, 255f) { r ->
+            bytes(r, 1).firstOrNull()?.toFloat()
+        },
+
         // ── Time & Counters ───────────────────────────────────────────────
         pid("0130", "Warm-ups Since Codes Cleared", "Warm-ups", PidCategory.TIME_COUNTERS, "count", 0f, 255f) { r ->
             bytes(r, 1).firstOrNull()?.toFloat()
