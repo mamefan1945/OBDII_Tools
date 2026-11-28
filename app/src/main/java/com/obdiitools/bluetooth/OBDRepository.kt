@@ -710,7 +710,7 @@ class OBDRepository @Inject constructor(
     }
 
     private suspend fun recordFuelProbeDiagnostic(detail: String) {
-        val pid = Regex("""\\bPID=([0-9A-Fa-f]{4})\\b""").find(detail)?.groupValues?.get(1).orEmpty()
+        val pid = Regex("""\bPID=([0-9A-Fa-f]{4})\b""").find(detail)?.groupValues?.get(1).orEmpty()
         val eventType = fuelPidEventType(pid, "PROBE")
         if (activeSessionId == null) pendingFuelProbeDiagnostics.add("$eventType $detail".take(512))
         else sessionRepository.recordDiagnosticEvent(eventType, detail)
