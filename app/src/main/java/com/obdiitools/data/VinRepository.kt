@@ -17,6 +17,7 @@ class VinRepository @Inject constructor(
     private val obdRepository: OBDRepository,
 ) {
     @Volatile private var cached: VinInfo? = null
+    private var lastVinSource: String = "Unknown"
     private val mutex = Mutex()
 
     suspend fun fetchAndDecodeVin(ecuAddress: String = "7E0"): VinInfo? {
@@ -27,7 +28,7 @@ class VinRepository @Inject constructor(
             try {
                 delay(150)  // let any in-flight poll complete before we take the serial port
                 val vin = fetchVinString(ecuAddress) ?: return@withLock null
-                val info = decodeViaNhtsa(vin) ?: VinInfo(vin = vin)
+                val info = (decodeViaNhtsa(vin) ?: VinInfo(vin = vin)).copy(source = lastVinSource)
                 cached = info
                 info
             } finally {
@@ -41,10 +42,17 @@ class VinRepository @Inject constructor(
         // UDS DID F190 works on some ECUs (e.g. Nissan UDS-only modules) but is
         // not universally supported, so it is the fallback.
         val mode09Vin = fetchMode09Vin()
-        if (mode09Vin != null) return mode09Vin
+        if (mode09Vin != null) {
+            lastVinSource = "Mode 09 PID 02"
+            return mode09Vin
+        }
 
         val udsResponse = obdRepository.queryUds(ecuAddress, "F190")
-        if (udsResponse.isSuccess) return parseVinFromHex(udsResponse.dataHex)
+        if (udsResponse.isSuccess) {
+            val udsVin = parseVinFromHex(udsResponse.dataHex)
+            if (udsVin != null) lastVinSource = "UDS DID F190 at 0x$ecuAddress"
+            return udsVin
+        }
         return null
     }
 
