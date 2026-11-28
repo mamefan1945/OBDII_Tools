@@ -703,9 +703,17 @@ class OBDRepository @Inject constructor(
         }
     }
 
+    private fun fuelPidEventType(pid: String, phase: String): String = when (pid.uppercase()) {
+        "0110" -> "MAF_PID_$phase"
+        "012F" -> "FUEL_LEVEL_PID_$phase"
+        else -> "MODE01_PID_$phase"
+    }
+
     private suspend fun recordFuelProbeDiagnostic(detail: String) {
-        if (activeSessionId == null) pendingFuelProbeDiagnostics.add(detail.take(512))
-        else sessionRepository.recordDiagnosticEvent("FUEL_PID_PROBE", detail)
+        val pid = Regex("""\\bPID=([0-9A-Fa-f]{4})\\b""").find(detail)?.groupValues?.get(1).orEmpty()
+        val eventType = fuelPidEventType(pid, "PROBE")
+        if (activeSessionId == null) pendingFuelProbeDiagnostics.add("$eventType $detail".take(512))
+        else sessionRepository.recordDiagnosticEvent(eventType, detail)
     }
 
     val isConnected: Boolean
@@ -1042,8 +1050,12 @@ class OBDRepository @Inject constructor(
                     pollAllPids()
                 } catch (e: Exception) {
                     if (isActive) {
-                        _connectionState.value = ConnectionState.Error("Connection lost: ${e.message}")
-                        disconnect()
+                        sessionRepository.recordDiagnosticEvent(
+                        "OBD_CONNECTION_LOST",
+                        "Polling aborted: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(220)}"
+                    )
+                    _connectionState.value = ConnectionState.Error("Connection lost: ${e.message}")
+                    disconnect()
                     }
                     return@launch
                 }
@@ -1052,6 +1064,10 @@ class OBDRepository @Inject constructor(
                 // fired yet, but the silence is a reliable signal that the link is gone.
                 val conn = connection
                 if (conn != null && System.currentTimeMillis() - conn.lastByteReceivedMs > NO_RESPONSE_TIMEOUT_MS) {
+                    sessionRepository.recordDiagnosticEvent(
+                        "OBD_NO_RESPONSE_TIMEOUT",
+                        "No adapter bytes received for more than ${NO_RESPONSE_TIMEOUT_MS} ms; lastByteReceivedMs=${conn.lastByteReceivedMs}"
+                    )
                     _connectionState.value = ConnectionState.Error("Adapter not responding")
                     disconnect()
                     return@launch
@@ -1137,6 +1153,16 @@ class OBDRepository @Inject constructor(
         pollCycleCount = (pollCycleCount + 1) % 150
     }
 
+    private fun classifyMazdaReadFailure(raw: String, defaultType: String): String {
+        val normalized = raw.filterNot(Char::isWhitespace).uppercase()
+        return when {
+            normalized.contains("CANERROR") -> "MAZDA_TCM_TRANSPORT_ERROR"
+            normalized.contains("7F22" + "21") -> "MAZDA_TCM_ECU_BUSY"
+            normalized.contains("NODATA") || normalized.isBlank() -> "MAZDA_TCM_NO_RESPONSE"
+            else -> defaultType
+        }
+    }
+
     private suspend fun recordMazdaDiagnosticEventThrottled(
         key: String,
         eventType: String,
@@ -1197,8 +1223,8 @@ class OBDRepository @Inject constructor(
                     lastMazdaGearFailureAtMs = now
                     recordMazdaDiagnosticEventThrottled(
                         key = "1E12:${raw.trim().uppercase()}",
-                        eventType = "MAZDA_TCM_READ_FAILED",
-                        detail = "ECU=7E1 DID=1E12 raw=${raw.take(180)}"
+                        eventType = classifyMazdaReadFailure(raw, "MAZDA_TCM_READ_FAILED"),
+                        detail = "ECU=7E1 DID=1E12 raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
             } catch (error: Exception) {
@@ -1234,8 +1260,8 @@ class OBDRepository @Inject constructor(
                     lastMazdaTemperatureFailureAtMs = now
                     recordMazdaDiagnosticEventThrottled(
                         key = "1E1C:${raw.trim().uppercase()}",
-                        eventType = "MAZDA_TCM_READ_FAILED",
-                        detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}"
+                        eventType = classifyMazdaReadFailure(raw, "MAZDA_TCM_READ_FAILED"),
+                        detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
             } catch (error: Exception) {
@@ -1284,8 +1310,12 @@ class OBDRepository @Inject constructor(
                         lastMazdaWheelSpeedFailureAtMs[did] = now
                         recordMazdaDiagnosticEventThrottled(
                             key = "DSC:$did:${raw.trim().uppercase()}",
-                            eventType = "MAZDA_DSC_WHEEL_SPEED_READ_FAILED",
-                            detail = "ECU=760 DID=$did raw=${raw.take(180)}"
+                            eventType = if (raw.filterNot(Char::isWhitespace).uppercase().contains("7F2221")) {
+                                "MAZDA_DSC_ECU_BUSY"
+                            } else {
+                                "MAZDA_DSC_WHEEL_SPEED_READ_FAILED"
+                            },
+                            detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                         )
                     }
                 } catch (error: Exception) {
@@ -1471,7 +1501,7 @@ class OBDRepository @Inject constructor(
         if (now - previous < 2_000L) return
         lastFuelPidPollDiagnosticAtMs[diagnosticKey] = now
         val detail = "POLL PID=$pid stage=$stage batch_contains=$presentInBatch raw=${raw.ifBlank { "<empty>" }.take(260)} parsed=${parsed?.toString() ?: "null"} plausible=${isPlausibleMode01Value(pid, parsed)}"
-        sessionRepository.recordDiagnosticEvent("FUEL_PID_POLL", detail)
+        sessionRepository.recordDiagnosticEvent(fuelPidEventType(pid, "POLL"), detail)
     }
 
     private fun isPlausibleMode01Value(pid: String, value: Any?): Boolean {
