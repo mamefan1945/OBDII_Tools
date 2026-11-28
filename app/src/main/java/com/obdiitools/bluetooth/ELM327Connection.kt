@@ -278,5 +278,5 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         runCatching { socket.close() }
     }
 
-    override val isConnected: Boolean get() = socket.isConnected && !socket.isClosed
+    override val isConnected: Boolean get() = socket.isConnected
 }
