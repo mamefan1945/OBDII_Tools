@@ -151,35 +151,14 @@ data class EcuScanResult(
     }
 }
 
-fun guessModuleName(address: String): String? = when (address.uppercase()) {
-    "7DF" -> "OBD2 Broadcast"
-    "7E0" -> "Engine (PCM)"
-    "7E1" -> "Transmission (TCM)"
-    "7E2" -> "HV Battery / Motor"
-    "7B0" -> "ABS / Stability Control"
-    "720" -> "Instrument Cluster"
-    "726" -> "BCM (Ford)"
-    "728" -> "HVAC (Ford)"
-    "730" -> "Gateway (Ford)"
-    "736" -> "Restraints (Ford)"
-    "740" -> "Airbag / SRS"
-    "742" -> "BCM (Nissan / Hyundai)"
-    "743" -> "Combination Meter (Nissan)"
-    "744" -> "HVAC (Nissan)"
-    "745" -> "Navigation (Nissan)"
-    "746" -> "EPS / Power Steering (Nissan)"
-    "747" -> "4WD Control (Nissan)"
-    "748" -> "ABS (Nissan)"
-    "749" -> "TPMS (Nissan)"
-    "750" -> "Transmission (alt)"
-    "752" -> "BCM (Toyota)"
-    "760" -> "BCM (Ford alt)"
-    "770" -> "Gateway"
-    "7A0" -> "Body Control"
-    "7C0" -> "Climate Control"
-    "7D0" -> "Body ECU (Toyota)"
-    else  -> null
-}
+/**
+ * CAN request addresses are not reliable module identifiers across manufacturers.
+ * Only the functional OBD broadcast address is labelled here; physical ECU
+ * functions must be established from positive identity data or vehicle-specific
+ * evidence, never inferred from an address copied from another make.
+ */
+fun guessModuleName(address: String): String? =
+    if (address.equals("7DF", ignoreCase = true)) "OBD2 Broadcast" else null
 
 val COMMON_DIDS = listOf(
     "F190" to "Vehicle Identification Number (VIN)",
