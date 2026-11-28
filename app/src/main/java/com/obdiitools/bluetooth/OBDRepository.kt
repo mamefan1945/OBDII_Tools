@@ -809,8 +809,11 @@ class OBDRepository @Inject constructor(
                     adapterServiceUUIDs = deviceInfo.serviceUUIDs.joinToString(","),
                     adapterRssi = deviceInfo.rssi,
                 )
-                pendingFuelProbeDiagnostics.toList().forEach { detail ->
-                    sessionRepository.recordDiagnosticEvent("FUEL_PID_PROBE", detail)
+                pendingFuelProbeDiagnostics.toList().forEach { stored ->
+                    val eventType = stored.substringBefore(' ')
+                        .takeIf { it.endsWith("_PID_PROBE") } ?: "MODE01_PID_PROBE"
+                    val detail = stored.removePrefix("$eventType ").ifBlank { stored }
+                    sessionRepository.recordDiagnosticEvent(eventType, detail)
                 }
                 pendingFuelProbeDiagnostics.clear()
                 startPolling()
