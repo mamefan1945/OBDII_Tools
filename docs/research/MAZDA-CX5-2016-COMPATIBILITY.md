@@ -75,6 +75,20 @@ References:
 - Mazda CX-5 TCM PID/Data Monitor Inspection: https://www.mcx5.org/on_board_diagnostic_system_pid_data_monitor_inspection_fw6_a_el_fw6_ax_el_-1171.html
 - Mazda CX-5 parameter catalogue (per-DID module, year applicability and response layout): https://pelican.clutch.engineering/cars/mazda/cx-5/parameters
 
+## Latest Deep Scan validation (2026-11-28)
+
+A subsequent scan on the same 2016 CX-5 reported:
+
+- VIN retrieval succeeded through the shared connection VIN reader. The application now records whether the selected source was Mode 09 PID 02 or UDS DID F190 instead of describing both as an undifferentiated fallback path.
+- TCM request address 0x7E1 returned positive responses for DID 1E12 and DID 1E1C. The captured temperature response 62 1E 1C 05 43 decodes to 84.1875 °C using the catalogue's unsigned 16-bit / 16 scale. This is a further live observation, not proof of every TCM DID.
+- Candidate DIDs 1674, 1E3F, 11B3, 11BD, 163A and DD01 returned NRC 0x31 (Request Out Of Range) in this scan. They remain unsupported on this captured vehicle/configuration; this is not a transport failure.
+- The Mode 01 support maps and positive responses include additional standard PIDs. The application adds decoders for PID 32 (EVAP vapor pressure), PID 34 (O2 sensor 1 equivalence ratio; voltage bytes remain in raw capture), and PID 51 (state-encoded fuel type). PID 01, 02, 03, 20, 40, 41 and 55 are deliberately retained as raw candidates until structured decoders can represent their multi-byte status/bit-field semantics without flattening them into misleading scalar values.
+- Several responding addresses in the 0x720–0x77F range were previously assigned Ford/Nissan/Toyota labels from address-only lookup tables. Those labels are not valid vehicle-specific identity evidence and have been removed. A positive response establishes that a controller responded to the probe; it does not establish its manufacturer or module function. A UDS F190 VIN is vehicle-level identity and does not, by itself, identify the ECU.
+
+Mode 01 definitions were checked against SAE J1979 PID references. See:
+- SAE J1979 PID tables: https://www.autonerdz.com/yabbfiles/Attachments/1979v3.pdf
+- OBD-II PID reference and formulas: https://www.dashlogic.com/docs/technical/obdii_pids
+
 ## Important limits
 
 - This is not yet a complete Mazda M-MDS replacement or a guarantee of access to every module.
