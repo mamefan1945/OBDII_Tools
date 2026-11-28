@@ -174,7 +174,7 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
             while (currentCoroutineContext().isActive) {
                 if (inputStream.available() > 0) {
                     val b = inputStream.read()
-                    if (b == -1) break
+                    if (b == -1) throw java.io.IOException("Adapter input stream closed (EOF)")
                     val c = b.toChar()
                     when {
                         c == '\n' || c == '\r' -> {
@@ -278,5 +278,5 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         runCatching { socket.close() }
     }
 
-    override val isConnected: Boolean get() = socket.isConnected
+    override val isConnected: Boolean get() = socket.isConnected && !socket.isClosed
 }
