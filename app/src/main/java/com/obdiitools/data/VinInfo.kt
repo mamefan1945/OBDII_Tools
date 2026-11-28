@@ -6,6 +6,7 @@ data class VinInfo(
     val model: String = "",
     val year: String = "",
     val trim: String = "",
+    val source: String = "Unknown",
 ) {
     val displayName: String get() = when {
         make.isBlank() -> vin
