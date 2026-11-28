@@ -296,8 +296,14 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
         lines += ""
     }
     state.results.forEach { ecu ->
-        lines += "0x${ecu.address} — ${ecu.addressHint ?: "Unidentified ECU"}"
-        ecu.ecuVin?.let { lines += "VIN: $it" }
+        lines += "0x${ecu.address} — ${ecu.addressHint ?: "Responding ECU; module function not verified"}"
+        if (ecu.address != "7DF") {
+            lines += "Discovery: controller response detected; address alone does not identify its manufacturer or function"
+        }
+        ecu.ecuVin?.let {
+            lines += "VIN: $it"
+            lines += "Note: F190 VIN is vehicle-level data and does not by itself identify this ECU's module function"
+        }
         ecu.identityStatus?.let { lines += "Identity: $it" }
         lines += "Mode 01 advertised PIDs (${ecu.mode01Pids.size}):"
         ecu.mode01Pids.forEach { lines += "  ${it.code} — ${it.name}" }
@@ -333,7 +339,7 @@ private fun DeepScanInfoPanel(
             )
             InfoLine("1", "Scans 136 candidate 11-bit request addresses (0x700–0x77F and 0x7E0–0x7E7) for responding modules.")
             InfoLine("2", "Reads each ECU’s Mode 01 support bitmask, then validates advertised PIDs with two real responses and successful decoding. The report separates advertised from verified readings.")
-            InfoLine("3", "Reuses the VIN retrieved during Bluetooth connection (standard Mode 09 PID 02, with UDS F190 fallback), then independently probes F190 on responding ECUs. Unsupported identifiers are reported, not guessed.")
+            InfoLine("3", "Reuses the VIN retrieved during Bluetooth connection and reports whether it came from Mode 09 PID 02 or UDS F190. A responding CAN address is not treated as proof of a module name.")
             InfoLine("4", "Runs compatible manufacturer-specific read-only checks automatically when the VIN decoder confirms a supported vehicle, then includes the results in this report.")
             Text(
                 "This takes 2–5 minutes depending on how many ECUs respond.",
