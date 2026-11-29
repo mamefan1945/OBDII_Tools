@@ -174,6 +174,24 @@ class NissanCvt7ProtocolTest {
     }
 
     @Test
+    fun distinguishesMalformedFragmentsFromShortResponses() {
+        val malformed = listOf("07A", "0:61010000GG")
+        assertEquals(
+            "Malformed/non-hex response fragment at line 2: 0:61010000GG.",
+            NissanCvt7Protocol.diagnoseLiveData(malformed)
+        )
+
+        val oddLength = listOf("07A", "0:6101000")
+        assertEquals(
+            "Malformed odd-length hex payload (7 hex chars).",
+            NissanCvt7Protocol.diagnoseLiveData(oddLength)
+        )
+
+        val short = listOf("07A", "0:6101" + "00".repeat(20))
+        assertTrue(NissanCvt7Protocol.diagnoseLiveData(short).startsWith("Short response:"))
+    }
+
+    @Test
     fun rejectsObserved62ByteFlowControlTruncation() {
         // The road-test adapter returned the 07A prefix, a 6-byte first
         // frame, and eight 7-byte continuation frames (62 bytes total).
