@@ -85,6 +85,9 @@ class OBDRepository @Inject constructor(
     @Volatile private var isNissanVehicle = false
     private var nissanCvt7PollingJob: Job? = null
     private var lastNissanCvt7FailureEventAtMs = 0L
+    private var nissanCvt7FailureCount = 0
+    private var nissanCvt7SuccessCount = 0
+    private val nissanCvt7FailureReasons = linkedMapOf<String, Int>()
 
     @Volatile private var mazdaCx5PollingEnabled = false
     private var lastMazdaGearPollAtMs = 0L
@@ -951,23 +954,44 @@ class OBDRepository @Inject constructor(
                 val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
                     .format(java.util.Date())
                 val sample = result.sample
-                _nissanCvt7Diagnostics.value = buildString {
-                    append("Last poll: ").append(time).append(" — ").append(result.parseStatus)
-                    append("\nRaw 2101: ").append(result.rawResponse.ifBlank { "(empty)" })
-                }
                 if (sample != null) {
+                    nissanCvt7SuccessCount++
                     val decoded = toNissanCvtData(sample)
                     _nissanCvt7Data.value = decoded
                     sessionRepository.recordCvtData(decoded)
                 } else {
-                    val now = SystemClock.elapsedRealtime()
-                    if (now - lastNissanCvt7FailureEventAtMs >= 60_000L) {
-                        lastNissanCvt7FailureEventAtMs = now
+                    nissanCvt7FailureCount++
+                    val reason = result.parseStatus.substringBefore(":").substringBefore("(").trim()
+                        .ifBlank { "Unclassified failure" }
+                    nissanCvt7FailureReasons[reason] = (nissanCvt7FailureReasons[reason] ?: 0) + 1
+                }
+                val now = SystemClock.elapsedRealtime()
+                _nissanCvt7Diagnostics.value = buildString {
+                    append("Last poll: ").append(time).append(" — ").append(result.parseStatus)
+                    append("\nSince last summary: ").append(nissanCvt7SuccessCount)
+                        .append(" successful, ").append(nissanCvt7FailureCount).append(" failed")
+                    append("\nFailure types: ").append(
+                        nissanCvt7FailureReasons.entries.joinToString { "${it.key}=${it.value}" }
+                            .ifBlank { "none" }
+                    )
+                    append("\nRaw 2101: ").append(result.rawResponse.ifBlank { "(empty)" })
+                }
+                // Keep event volume bounded, but report every failure in the
+                // interval as counts by cause rather than retaining only the
+                // first failure encountered in each minute.
+                if (now - lastNissanCvt7FailureEventAtMs >= 60_000L) {
+                    if (nissanCvt7FailureCount > 0) {
                         sessionRepository.recordDiagnosticEvent(
                             "NISSAN_CVT7_POLL_FAILED",
-                            result.parseStatus + " | " + result.rawResponse.take(300),
+                            "Window totals: successful=${nissanCvt7SuccessCount}, failed=${nissanCvt7FailureCount}; " +
+                                "failure_types=${nissanCvt7FailureReasons.entries.joinToString { "${it.key}=${it.value}" }}; " +
+                                "latest=${result.parseStatus}; raw=${result.rawResponse.take(300)}",
                         )
                     }
+                    nissanCvt7FailureCount = 0
+                    nissanCvt7SuccessCount = 0
+                    nissanCvt7FailureReasons.clear()
+                    lastNissanCvt7FailureEventAtMs = now
                 }
                 // Keep transmission sampling useful without monopolizing the
                 // serialized adapter transaction needed by standard OBD PIDs.
@@ -984,6 +1008,9 @@ class OBDRepository @Inject constructor(
         _nissanCvt7Diagnostics.value = "Waiting for first live poll…"
         _nissanCvt7EcuAddress.value = null
         lastNissanCvt7FailureEventAtMs = 0L
+        nissanCvt7FailureCount = 0
+        nissanCvt7SuccessCount = 0
+        nissanCvt7FailureReasons.clear()
     }
 
     private fun toNissanCvtData(
