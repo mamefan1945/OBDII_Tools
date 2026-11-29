@@ -43,14 +43,16 @@ object ELM327Protocol {
         const val VOLTAGE         = "ATRV"
     }
 
-    // High-frequency: sent as a single multi-PID request every cycle (~6-7 Hz)
+    // Keep the four most useful dashboard signals on every polling pass.
+    // MAF and calculated engine load are useful, but cost additional serial
+    // transactions and are sampled in the lower-priority group instead.
     val FAST_PIDS = listOf(
-        PID.RPM, PID.SPEED, PID.THROTTLE, PID.COOLANT_TEMP, PID.ENGINE_LOAD, PID.MAF,
+        PID.RPM, PID.SPEED, PID.THROTTLE, PID.COOLANT_TEMP,
     )
 
-    // Low-frequency: batched separately every 5th cycle (~1 Hz)
+    // Lower-priority sensors are sampled periodically after the dashboard set.
     val SLOW_PIDS = listOf(
-        PID.INTAKE_TEMP, PID.TIMING_ADV, PID.FUEL_LEVEL, PID.AMBIENT_TEMP,
+        PID.ENGINE_LOAD, PID.MAF, PID.INTAKE_TEMP, PID.TIMING_ADV, PID.FUEL_LEVEL, PID.AMBIENT_TEMP,
         PID.OIL_TEMP, PID.BARO_PRESSURE, PID.FUEL_PRESSURE,
         PID.STFT_BANK1, PID.LTFT_BANK1, PID.STFT_BANK2, PID.LTFT_BANK2,
         PID.O2_B1S1, PID.O2_B1S2, PID.O2_B2S1, PID.O2_B2S2,
