@@ -176,15 +176,21 @@ object NissanCvt7Protocol {
                 var line = rawLine.filterNot(Char::isWhitespace).uppercase()
                 if (index == 0) line = line.removePrefix("07A")
                 if (line.isEmpty()) return@forEachIndexed
-                if (!line.matches(Regex("^(?:[0-9A-F]:)?[0-9A-F]+$"))) return@forEachIndexed
-                append(line.replace(Regex("^[0-9A-F]:"), ""))
+                // Preserve the distinction between a damaged fragment and a
+                // genuinely short ISO-TP response. Silently dropping bad
+                // characters made both cases look like ordinary truncation.
+                val indexed = line.replace(Regex("^[0-9A-F]:"), "")
+                if (!indexed.all { it in "0123456789ABCDEF" }) {
+                    return "Malformed/non-hex response fragment at line ${index + 1}: ${line.take(80)}."
+                }
+                append(indexed)
             }
         }
         if (!payload.startsWith("6101")) {
             return "Unexpected payload prefix: ${payload.take(24).ifBlank { "(empty)" }}; expected 6101."
         }
-        if (payload.length % 2 != 0 || !payload.all { it in "0123456789ABCDEF" }) {
-            return "Malformed/non-hex payload (length ${payload.length} hex chars)."
+        if (payload.length % 2 != 0) {
+            return "Malformed odd-length hex payload (${payload.length} hex chars)."
         }
         val byteCount = payload.length / 2
         if (byteCount < REQUIRED_RESPONSE_BYTES) {
