@@ -8,6 +8,8 @@ import com.obdiitools.obd.EcuScanResult
 import com.obdiitools.obd.KnownEcu
 import com.obdiitools.obd.UdsResponse
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -97,6 +99,57 @@ class UdsViewModel @Inject constructor(
         }
     }
 
+    private var rollingScanJob: Job? = null
+    private val _rollingScanRunning = MutableStateFlow(false)
+    val rollingScanRunning: StateFlow<Boolean> = _rollingScanRunning.asStateFlow()
+    private val _rollingScanResults = MutableStateFlow<List<String>>(emptyList())
+    val rollingScanResults: StateFlow<List<String>> = _rollingScanResults.asStateFlow()
+    private val _rollingScanStatus = MutableStateFlow<String?>(null)
+    val rollingScanStatus: StateFlow<String?> = _rollingScanStatus.asStateFlow()
+    private val _rollingScanSampleCount = MutableStateFlow(0)
+    val rollingScanSampleCount: StateFlow<Int> = _rollingScanSampleCount.asStateFlow()
+
+    fun startRollingMode21Scan() {
+        if (_rollingScanRunning.value || _isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null) return
+        val address = if (_selectedEcu.value == KnownEcu.CUSTOM) _customAddress.value else _selectedEcu.value.address
+        if (!address.matches(Regex("(?i)^[0-9A-F]{3}$"))) return
+        // Use only identifiers that positively responded in the completed sweep.
+        // Skip boundary/support-like IDs; retain ordinary IDs including 02 as a stable control.
+        val identifiers = _nissanProbeResults.value
+            .filter { " | POSITIVE | " in it }
+            .mapNotNull { Regex("(?i)^21([0-9A-F]{2})").find(it)?.groupValues?.get(1) }
+            .filterNot { it in setOf("00", "20", "40", "60") }
+            .distinct()
+        if (identifiers.isEmpty()) {
+            _rollingScanStatus.value = "Run a full Mode 21 sweep on this ECU first; no positive identifiers are available."
+            return
+        }
+        rollingScanJob = viewModelScope.launch {
+            _rollingScanRunning.value = true
+            _rollingScanResults.value = emptyList()
+            _rollingScanSampleCount.value = 0
+            _rollingScanStatus.value = "Capturing 0x$address for 60 seconds across ${identifiers.size} positive identifiers: ${identifiers.joinToString(", ")}"
+            repository.pausePolling()
+            try {
+                val rows = repository.rollingScanNissanLocalIdentifiers(address, identifiers, 60_000L) { count ->
+                    _rollingScanSampleCount.value = count
+                }
+                _rollingScanResults.value = rows
+                _rollingScanStatus.value = "Rolling scan complete: ${_rollingScanSampleCount.value} samples across ${identifiers.size} identifiers. Copy the CSV below."
+            } catch (e: CancellationException) {
+                _rollingScanStatus.value = "Rolling scan stopped. ${_rollingScanSampleCount.value} samples captured."
+                throw e
+            } catch (e: Exception) {
+                _rollingScanStatus.value = "Rolling scan failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                repository.resumePolling()
+                _rollingScanRunning.value = false
+                rollingScanJob = null
+            }
+        }
+    }
+
+    fun stopRollingMode21Scan() { rollingScanJob?.cancel() }
     fun selectEcu(ecu: KnownEcu) { _selectedEcu.value = ecu }
     fun setCustomAddress(addr: String) { _customAddress.value = addr.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(3) }
     fun setHeader(header: String) { _headerInput.value = header.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(8) }
