@@ -352,6 +352,7 @@ class ELM327BleConnection(
 
     override fun canMonitorFlow(): Flow<String> = flow {
         val sb = StringBuilder()
+        val recentAdapterLines = ArrayDeque<String>()
         val notificationStart = monitorNotificationCount.get()
         val droppedStart = monitorDroppedNotificationCount.get()
         var adapterIdentity = "<not queried>"
@@ -378,18 +379,25 @@ class ELM327BleConnection(
                         when {
                             c == '\n' || c == '\r' -> {
                                 val line = sb.toString().trim()
-                                if (line.isNotBlank() && !line.startsWith(">")) emit(line)
+                                if (line.isNotBlank() && !line.startsWith(">")) {
+                                    if (!line.matches(Regex("(?i)^[0-9A-F]{3,8}(?:\\s+[0-9A-F]{2}){1,8}$"))) {
+                                        recentAdapterLines.addLast(line)
+                                        while (recentAdapterLines.size > 6) recentAdapterLines.removeFirst()
+                                    }
+                                    emit(line)
+                                }
                                 sb.clear()
                             }
                             c == '>' -> {
                                 val notifications = monitorNotificationCount.get() - notificationStart
                                 val dropped = monitorDroppedNotificationCount.get() - droppedStart
                                 val trailing = sb.toString().trim().ifBlank { "<empty>" }
+                                val adapterText = recentAdapterLines.joinToString("|").ifBlank { "<none>" }
                                 throw java.io.IOException(
                                     "Adapter returned to command prompt during ATMA; " +
                                         "adapter=$adapterIdentity; protocol=$activeProtocol; " +
                                         "BLE notifications=$notifications; dropped=$dropped; " +
-                                        "partial_line=$trailing"
+                                        "recent_adapter_text=$adapterText; partial_line=$trailing"
                                 )
                             }
                             else -> sb.append(c)
