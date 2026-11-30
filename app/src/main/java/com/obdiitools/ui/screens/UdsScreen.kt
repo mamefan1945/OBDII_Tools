@@ -410,6 +410,38 @@ fun UdsScreen(
                         color = if (rollingScanRunning) NeonRed else NeonGreen,
                     )
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "FOCUSED CAPTURE — 0x4D ONLY",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = NeonCyan,
+                )
+                Text(
+                    "Repeatedly requests only 21 4D for 60 seconds. This removes the other nine identifiers from the rotation, giving the suspected speed-related value much more frequent samples. Raw bytes only; no scaling is applied.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { if (rollingScanRunning) viewModel.stopRollingMode21Scan() else viewModel.startRollingMode21Scan("4D") },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = rollingScanRunning || (!isLoading && !isScanning && nissanProbeProgress == null &&
+                        nissanProbeResults.any { it.startsWith("214D | POSITIVE") }),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (rollingScanRunning) NeonRed.copy(alpha = 0.18f) else NeonCyan.copy(alpha = 0.15f),
+                        disabledContainerColor = SurfaceBorder.copy(alpha = 0.2f),
+                    ),
+                ) {
+                    Text(
+                        if (rollingScanRunning) "STOP CAPTURE" else "START 60-SECOND 0x4D-ONLY CAPTURE",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (rollingScanRunning) NeonRed else NeonCyan,
+                    )
+                }
                 rollingScanStatus?.let { status ->
                     Spacer(Modifier.height(8.dp))
                     Text(status, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary)
