@@ -206,6 +206,7 @@ object SessionBackup {
                     mafGramsPerSec = cell("maf_g_s")?.toFloatOrNull(),
                     batteryVoltage = cell("battery_v")?.toFloatOrNull(),
                     cvtSpeedKph = cell("cvt_speed_kph")?.toIntOrNull(),
+                    cvtSpeedAuxByte6Raw = cell("cvt_speed_aux_byte6_raw")?.toIntOrNull(),
                     cvtEngineRpm = cell("cvt_engine_rpm")?.toIntOrNull(),
                     cvtSlipRpm = cell("cvt_slip_rpm")?.toIntOrNull(),
                     cvtTempC = cell("cvt_temp_c")?.toIntOrNull(),
