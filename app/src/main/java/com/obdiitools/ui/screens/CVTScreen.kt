@@ -434,7 +434,11 @@ private fun SpeedComparisonCard(
             Text("CVT7 2101 BYTE 15: ${tcmSpeedKph?.let { UnitConverter.formatSpeed(it, prefs.speedUnit) }?.let { "$it ${prefs.speedUnit.symbol}" } ?: "N/A"}",
                 fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextPrimary)
             val delta = if (obdSpeedKph != null && tcmSpeedKph != null) obdSpeedKph - tcmSpeedKph else null
-            Text("OBD − TCM: ${delta?.let { UnitConverter.formatSpeed(kotlin.math.abs(it), prefs.speedUnit) }?.let { if (delta >= 0) "+$it" else "−$it" } ?: "N/A"} ${prefs.speedUnit.symbol}",
+            val deltaLabel = delta?.let { difference ->
+                val magnitude = UnitConverter.formatSpeed(kotlin.math.abs(difference), prefs.speedUnit)
+                if (difference >= 0) "+$magnitude" else "−$magnitude"
+            } ?: "N/A"
+            Text("OBD − TCM: $deltaLabel ${prefs.speedUnit.symbol}",
                 fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = NeonOrange)
             Text("TCM BYTE 6 (RAW / UNIDENTIFIED): ${byte6Raw?.toString() ?: "N/A"}",
                 fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextSecondary)
