@@ -86,6 +86,8 @@ fun UdsScreen(
     val nissanProbeProgress by viewModel.nissanProbeProgress.collectAsState()
     val nissanProbeResults by viewModel.nissanProbeResults.collectAsState()
     val nissanProbeStatus by viewModel.nissanProbeStatus.collectAsState()
+    val mode21Identifier by viewModel.mode21Identifier.collectAsState()
+    val mode21Result by viewModel.mode21Result.collectAsState()
     val isScanning = scanProgress != null
 
     Scaffold(
@@ -355,6 +357,75 @@ fun UdsScreen(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = if (nissanProbeResults.isEmpty()) NeonOrange else NeonGreen,
+                    )
+                }
+            }
+
+            // ── Manual Nissan Mode 21 local-identifier read ────────────────
+            item {
+                HorizontalDivider(color = SurfaceBorder)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "MANUAL MODE 21 READ (NISSAN)",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Reads one 1-byte Nissan local identifier using service 21 at the selected ECU. Separate from UDS Read DID (service 22). Read-only; raw response is shown without decoding.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = mode21Identifier,
+                    onValueChange = { viewModel.setMode21Identifier(it) },
+                    label = { Text("Local identifier (2 hex digits)", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                    placeholder = { Text("e.g. 41", fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    textStyle = androidx.compose.ui.text.TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 14.sp,
+                        color = TextPrimary,
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeonOrange,
+                        unfocusedBorderColor = SurfaceBorder,
+                        focusedLabelColor = NeonOrange,
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { viewModel.sendMode21Read() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isLoading && !isScanning && nissanProbeProgress == null &&
+                        mode21Identifier.length == 2 &&
+                        (selectedEcu != KnownEcu.CUSTOM || customAddress.matches(Regex("(?i)^[0-9A-F]{3}$"))),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NeonOrange.copy(alpha = 0.18f),
+                        disabledContainerColor = SurfaceBorder.copy(alpha = 0.2f),
+                    ),
+                ) {
+                    Text(
+                        if (isLoading) "READING…" else "READ MODE 21 IDENTIFIER",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = NeonOrange,
+                    )
+                }
+                mode21Result?.let { result ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        result,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = if (result.contains("no response") || result.contains("failed")) NeonOrange else NeonGreen,
                     )
                 }
             }
