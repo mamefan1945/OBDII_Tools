@@ -111,7 +111,7 @@ class UdsViewModel @Inject constructor(
     private val _rollingScanSampleCount = MutableStateFlow(0)
     val rollingScanSampleCount: StateFlow<Int> = _rollingScanSampleCount.asStateFlow()
 
-    fun startRollingMode21Scan() {
+    fun startRollingMode21Scan(identifierOnly: String? = null) {
         if (_rollingScanRunning.value || _isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null) return
         val address = if (_selectedEcu.value == KnownEcu.CUSTOM) _customAddress.value else _selectedEcu.value.address
         if (!address.matches(Regex("(?i)^[0-9A-F]{3}$"))) return
@@ -130,21 +130,37 @@ class UdsViewModel @Inject constructor(
             _rollingScanStatus.value = "Run a full Mode 21 sweep on this ECU first; no positive identifiers are available."
             return
         }
+        val selectedIdentifiers = if (identifierOnly == null) identifiers else {
+            val requested = identifierOnly.uppercase()
+            if (requested !in identifiers) {
+                _rollingScanStatus.value = "Mode 21 identifier $requested did not respond positively in the latest sweep on 0x$address."
+                return
+            }
+            listOf(requested)
+        }
         rollingScanJob = viewModelScope.launch {
             _rollingScanRunning.value = true
             _isLoading.value = true
             _rollingScanResults.value = emptyList()
             _rollingScanSampleCount.value = 0
-            _rollingScanStatus.value = "Capturing 0x$address for 60 seconds across ${identifiers.size} positive identifiers: ${identifiers.joinToString(", ")}"
+            _rollingScanStatus.value = if (identifierOnly != null) {
+                "Capturing only Mode 21 identifier ${selectedIdentifiers.single()} from ECU 0x$address for 60 seconds."
+            } else {
+                "Capturing 0x$address for 60 seconds across ${selectedIdentifiers.size} positive identifiers: ${selectedIdentifiers.joinToString(", ")}"
+            }
             repository.pausePolling()
             try {
-                val rows = repository.rollingScanNissanLocalIdentifiers(address, identifiers, 60_000L) { count ->
+                val rows = repository.rollingScanNissanLocalIdentifiers(address, selectedIdentifiers, 60_000L) { count ->
                     _rollingScanSampleCount.value = count
                 }
                 val compact = compactRollingScan(rows)
                 _rollingScanResults.value = compact
                 _rollingScanStatus.value =
-                    "Rolling scan complete: ${_rollingScanSampleCount.value} raw samples across ${identifiers.size} identifiers. ${compact.size} copyable chunks; identifiers are ranked by changing responses."
+                    if (identifierOnly != null) {
+                        "Focused 0x${selectedIdentifiers.single()} capture complete: ${_rollingScanSampleCount.value} raw samples. ${compact.size} copyable chunks."
+                    } else {
+                        "Rolling scan complete: ${_rollingScanSampleCount.value} raw samples across ${selectedIdentifiers.size} identifiers. ${compact.size} copyable chunks; identifiers are ranked by changing responses."
+                    }
             } catch (e: CancellationException) {
                 _rollingScanStatus.value = "Rolling scan stopped. ${_rollingScanSampleCount.value} samples captured."
                 throw e
