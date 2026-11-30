@@ -55,6 +55,7 @@ data class SessionDataPoint(
     val fuelLevelPercent: Float? = null,
     val batteryVoltage: Float? = null,
     val cvtSpeedKph: Int? = null,
+    val cvtSpeedAuxByte6Raw: Int? = null,
     val cvtEngineRpm: Int? = null,
     val cvtSlipRpm: Int? = null,
     val cvtTempC: Int? = null,
