@@ -64,11 +64,60 @@ class UdsViewModel @Inject constructor(
     private val _nissanProbeStatus = MutableStateFlow<String?>(null)
     val nissanProbeStatus: StateFlow<String?> = _nissanProbeStatus.asStateFlow()
 
+    private val _nissanIdentityProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val nissanIdentityProgress: StateFlow<Pair<Int, Int>?> = _nissanIdentityProgress.asStateFlow()
+    private val _nissanIdentityResults = MutableStateFlow<List<String>>(emptyList())
+    val nissanIdentityResults: StateFlow<List<String>> = _nissanIdentityResults.asStateFlow()
+    private val _nissanIdentityStatus = MutableStateFlow<String?>(null)
+    val nissanIdentityStatus: StateFlow<String?> = _nissanIdentityStatus.asStateFlow()
+
     private val _mode21Identifier = MutableStateFlow("41")
     val mode21Identifier: StateFlow<String> = _mode21Identifier.asStateFlow()
 
     private val _mode21Result = MutableStateFlow<String?>(null)
     val mode21Result: StateFlow<String?> = _mode21Result.asStateFlow()
+
+    /**
+     * Compares Nissan Mode 21 identifier 02 across the already-discovered
+     * Sentra diagnostic addresses. Printable payloads are surfaced as ASCII;
+     * no ECU type is inferred except by a separately verified part-number match.
+     */
+    fun startNissanIdentityScan() {
+        if (_isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null ||
+            _nissanIdentityProgress.value != null) return
+        val addresses = listOf("71D", "71E", "740", "742", "743", "745", "74D", "752", "7E0", "7E1")
+        viewModelScope.launch {
+            _isLoading.value = true
+            _nissanIdentityResults.value = emptyList()
+            _nissanIdentityStatus.value = null
+            _nissanIdentityProgress.value = 0 to addresses.size
+            repository.pausePolling()
+            try {
+                val rawResults = repository.probeNissanEcuIdentityIdentifier02(addresses) { done, total ->
+                    _nissanIdentityProgress.value = done to total
+                }
+                _nissanIdentityResults.value = rawResults.map { line ->
+                    val compact = line.replace(" ", "")
+                    val payload = Regex("(?i)6102([0-9A-F]+)").find(compact)?.groupValues?.get(1)
+                    val ascii = payload?.takeIf { it.length >= 2 && it.length % 2 == 0 }
+                        ?.chunked(2)
+                        ?.mapNotNull { it.toIntOrNull(16)?.toChar() }
+                        ?.takeIf { chars -> chars.isNotEmpty() && chars.all { it.code in 0x20..0x7E } }
+                        ?.joinToString("")
+                    if (ascii != null) "$line | ASCII: $ascii" else line
+                }
+                val readable = _nissanIdentityResults.value.count { " | ASCII: " in it }
+                _nissanIdentityStatus.value =
+                    "Identifier 02 comparison complete: ${rawResults.size} addresses checked; $readable returned printable ASCII."
+            } catch (e: Exception) {
+                _nissanIdentityStatus.value = "Identity comparison failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                _nissanIdentityProgress.value = null
+                repository.resumePolling()
+                _isLoading.value = false
+            }
+        }
+    }
 
     fun startNissanDiscovery() {
         if (_isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null) return
