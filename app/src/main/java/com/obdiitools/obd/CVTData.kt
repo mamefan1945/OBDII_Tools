@@ -20,6 +20,8 @@ data class CVTReading<T>(
 
 data class CVTData(
     val speedKph:      CVTReading<Int>           = CVTReading(null),
+    /** Raw, unidentified byte 6 from the Nissan CVT7 2101 response. */
+    val tcmByte6Raw:   CVTReading<Int>           = CVTReading(null),
     val engineRpm:     CVTReading<Int>           = CVTReading(null),
     val inputShaftRpm: CVTReading<Int>           = CVTReading(null),
     val slipRpm:       CVTReading<Int>           = CVTReading(null),
