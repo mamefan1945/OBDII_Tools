@@ -38,6 +38,9 @@ class CVTViewModel @Inject constructor(
     private val _cvtData = MutableStateFlow(CVTData())
     val cvtData: StateFlow<CVTData> = _cvtData.asStateFlow()
 
+    private val _obdSpeedKph = MutableStateFlow<Int?>(null)
+    val obdSpeedKph: StateFlow<Int?> = _obdSpeedKph.asStateFlow()
+
     private val _sourceDescription = MutableStateFlow("Probing vehicle capabilities…")
     private val _rawCapture = MutableStateFlow("")
     private val _livePollDiagnostics = MutableStateFlow("Waiting for first live poll…")
@@ -117,6 +120,9 @@ class CVTViewModel @Inject constructor(
     val transmissionEcuAddress: StateFlow<String?> = _transmissionEcuAddress.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            repository.obdData.collect { _obdSpeedKph.value = it.speedKph }
+        }
         viewModelScope.launch {
             repository.nissanCvt7Data.collect { _cvtData.value = it }
         }
@@ -355,6 +361,7 @@ class CVTViewModel @Inject constructor(
         fun measured(value: Float) = CVTReading(value, CVTDataSource.SENSOR)
         return CVTData(
             speedKph = cvtReading(sample.vehicleSpeedKph),
+            tcmByte6Raw = cvtReading(sample.auxiliaryByte6Raw),
             engineRpm = cvtReading(sample.engineRpm),
             inputShaftRpm = CVTReading(null, CVTDataSource.UNAVAILABLE),
             slipRpm = CVTReading(sample.slipRpm, CVTDataSource.SENSOR),
