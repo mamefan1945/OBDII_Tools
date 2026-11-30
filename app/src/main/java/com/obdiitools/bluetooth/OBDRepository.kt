@@ -374,6 +374,8 @@ class OBDRepository @Inject constructor(
                     val escaped = raw.replace("\"", "\"\"")
                     rows.add("$elapsed,$identifier,\"$escaped\"")
                     onSample(rows.size - 1)
+                    // Prevent fast NO DATA responses from hammering a clone adapter.
+                    delay(100)
                     index++
                 }
             } finally {
