@@ -141,8 +141,10 @@ class UdsViewModel @Inject constructor(
                 val rows = repository.rollingScanNissanLocalIdentifiers(address, identifiers, 60_000L) { count ->
                     _rollingScanSampleCount.value = count
                 }
-                _rollingScanResults.value = rows
-                _rollingScanStatus.value = "Rolling scan complete: ${_rollingScanSampleCount.value} samples across ${identifiers.size} identifiers. Copy the CSV below."
+                val compact = compactRollingScan(rows)
+                _rollingScanResults.value = compact
+                _rollingScanStatus.value =
+                    "Rolling scan complete: ${_rollingScanSampleCount.value} raw samples across ${identifiers.size} identifiers. ${compact.size} copyable chunks; identifiers are ranked by changing responses."
             } catch (e: CancellationException) {
                 _rollingScanStatus.value = "Rolling scan stopped. ${_rollingScanSampleCount.value} samples captured."
                 throw e
@@ -154,6 +156,62 @@ class UdsViewModel @Inject constructor(
                 _isLoading.value = false
                 rollingScanJob = null
             }
+        }
+    }
+
+    /**
+     * Converts the raw capture into change-only text. Each identifier keeps its
+     * first observation and subsequent transitions; identical consecutive
+     * responses are suppressed. Identifiers are ranked by transition count.
+     * The result is split into independently selectable chunks under 5 KB.
+     */
+    private fun compactRollingScan(rows: List<String>): List<String> {
+        val samplesById = linkedMapOf<String, MutableList<Pair<Long, String>>>()
+        rows.drop(1).forEach { row ->
+            val firstComma = row.indexOf(',')
+            val secondComma = row.indexOf(',', firstComma + 1)
+            if (firstComma <= 0 || secondComma <= firstComma) return@forEach
+            val elapsed = row.substring(0, firstComma).toLongOrNull() ?: return@forEach
+            val id = row.substring(firstComma + 1, secondComma)
+            val raw = row.substring(secondComma + 1).trim().removeSurrounding("\"")
+                .replace("\"\"", "\"")
+            val values = samplesById.getOrPut(id) { mutableListOf() }
+            if (values.lastOrNull()?.second != raw) values.add(elapsed to raw)
+            else if (values.isEmpty()) values.add(elapsed to raw)
+        }
+
+        val ranked = samplesById.map { (id, changes) ->
+            val sampleCount = rows.drop(1).count { it.substringAfter(',', "").substringBefore(',') == id }
+            Triple(id, changes, sampleCount)
+        }.sortedWith(compareByDescending<Triple<String, MutableList<Pair<Long, String>>, Int>> { it.second.size - 1 }
+            .thenBy { it.first })
+
+        val lines = mutableListOf<String>()
+        lines.add("NISSAN MODE 21 — CHANGE-ONLY CAPTURE")
+        lines.add("Raw samples: ${rows.size - 1}; IDs sampled: ${samplesById.size}")
+        lines.add("Repeated identical responses omitted. Ranked by response transitions.")
+        ranked.forEach { (id, changes, sampleCount) ->
+            lines.add("")
+            lines.add("ID $id | $sampleCount samples | ${(changes.size - 1).coerceAtLeast(0)} changes | ${changes.size} distinct states")
+            changes.forEach { (elapsed, raw) -> lines.add("  ${elapsed}ms = $raw") }
+        }
+
+        val maxChunkChars = 5000
+        val chunks = mutableListOf<String>()
+        var current = StringBuilder()
+        lines.forEach { line ->
+            val addition = if (current.isEmpty()) line else "\\n$line"
+            if (current.length + addition.length > maxChunkChars && current.isNotEmpty()) {
+                chunks.add(current.toString())
+                current = StringBuilder(line)
+            } else {
+                current.append(addition)
+            }
+        }
+        if (current.isNotEmpty()) chunks.add(current.toString())
+        val total = chunks.size
+        return chunks.mapIndexed { index, content ->
+            "CHUNK ${index + 1}/$total (copy this section only)\\n$content"
         }
     }
 
