@@ -318,13 +318,7 @@ class OBDRepository @Inject constructor(
     }
 
     /**
-     * Reads one Nissan Mode 21 local identifier from a selected physical ECU.
-     * The request is restricted to service 0x21 plus a single-byte identifier;
-     * no session, coding, reset, security, or actuator commands are exposed.
-     * The complete adapter response is returned without interpreting its data.
-     */
-    /**
-     * Reads Nissan Mode 21 identifier 02 from the known responding ECU request
+     * Reads Nissan Mode 21 identifier 02 from the discovered ECU request
      * addresses. This identifier has returned an ECU part-number suffix on the
      * Sentra BCM; all responses remain raw and are not classified here.
      */
@@ -359,6 +353,12 @@ class OBDRepository @Inject constructor(
         }
     }
 
+    /**
+     * Reads one Nissan Mode 21 local identifier from a selected physical ECU.
+     * The request is restricted to service 0x21 plus a single-byte identifier;
+     * no session, coding, reset, security, or actuator commands are exposed.
+     * The complete adapter response is returned without interpreting its data.
+     */
     suspend fun readNissanLocalIdentifier(ecuAddress: String, identifier: String): String {
         val conn = connection ?: return ""
         if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$")) ||
