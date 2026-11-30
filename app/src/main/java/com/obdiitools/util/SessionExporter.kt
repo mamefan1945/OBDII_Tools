@@ -90,7 +90,7 @@ object SessionExporter {
             "maf_g_s", "fuel_level_pct", "battery_v", "ambient_temp_c",
         )
         if (options.includeCvtTelemetry) columns += listOf(
-            "cvt_speed_kph", "cvt_engine_rpm", "cvt_slip_rpm", "cvt_slip_raw_hex",
+            "cvt_speed_kph", "cvt_speed_aux_byte6_raw", "obd_minus_cvt_speed_kph", "cvt_engine_rpm", "cvt_slip_rpm", "cvt_slip_raw_hex",
             "cvt_slip_endpoint_candidate", "cvt_temp_c", "cvt_ratio",
             "cvt_primary_pressure_mpa", "cvt_secondary_pressure_mpa",
             "cvt_target_secondary_pressure_mpa",
@@ -121,6 +121,8 @@ object SessionExporter {
             )
             if (options.includeCvtTelemetry) row += listOf(
                 pt.cvtSpeedKph?.toString().orEmpty(),
+                pt.cvtSpeedAuxByte6Raw?.toString().orEmpty(),
+                if (pt.speedKph != null && pt.cvtSpeedKph != null) (pt.speedKph - pt.cvtSpeedKph).toString() else "",
                 pt.cvtEngineRpm?.toString().orEmpty(),
                 pt.cvtSlipRpm?.toString().orEmpty(),
                 pt.cvtSlipRpm?.let(::rawSlipHex).orEmpty(),
