@@ -57,6 +57,9 @@ class DeepScanViewModel @Inject constructor(
         val mode09Pids: List<SupportedPid>,
         val ecuVin: String? = null,
         val identityStatus: String? = null,
+        val ecuPartNumber: String? = null,
+        val partNumberStatus: String? = null,
+        val rawPartNumberResponse: String? = null,
         val validatedMode01Pids: List<SupportedPid> = emptyList(),
         val rawMode01Candidates: List<RawPidCandidate> = emptyList(),
     ) {
@@ -277,6 +280,33 @@ class DeepScanViewModel @Inject constructor(
                     } else null
                     if (!isActive) return@forEachIndexed
 
+                    // Nissan CONSULT exposes ABS ECU identification as a part number.
+                    // UDS DID F187 is the standardized spare-part-number identifier.
+                    // Probe it read-only on every responding ECU; never infer module
+                    // function from the address or from a part number we cannot verify.
+                    val partNumberResponse = if (addr != "7DF") {
+                        _scanState.value = _scanState.value.copy(
+                            phase = "UDS part number (F187) — ECU 0x$addr",
+                        )
+                        repository.queryUds(addr, "F187")
+                    } else null
+                    val partNumber = partNumberResponse?.takeIf { it.isSuccess }?.dataBytes
+                        ?.mapNotNull { byte -> if (byte in 0x20..0x7E) byte.toChar() else null }
+                        ?.joinToString("")?.trim()
+                        ?.takeIf { value -> value.length >= 4 && value.any { it.isLetterOrDigit() } }
+                    val partNumberStatus = partNumberResponse?.let { response ->
+                        when {
+                            partNumber != null -> "F187 part number read"
+                            response.errorCode == "11" || response.errorCode == "31" ->
+                                "F187 unsupported (NRC ${response.errorCode})"
+                            response.errorCode == "NC" || response.errorCode == "ND" ->
+                                "No F187 response"
+                            response.errorCode != null -> "F187 unavailable (${response.errorCode})"
+                            else -> "F187 positive response was not printable part-number text"
+                        }
+                    }
+                    if (!isActive) return@forEachIndexed
+
                     results.add(
                         EcuResult(
                             address = addr,
@@ -284,6 +314,11 @@ class DeepScanViewModel @Inject constructor(
                             mode01Pids = mode01.sorted().map { SupportedPid(it, mode01PidName(it)) },
                             mode09Pids = mode09.sorted().map { SupportedPid(it, mode09PidName(it)) },
                             ecuVin = identity?.second,
+                            ecuPartNumber = partNumber,
+                            partNumberStatus = partNumberStatus,
+                            rawPartNumberResponse = partNumberResponse?.let { repositoryRaw ->
+                                if (repositoryRaw.isSuccess) repositoryRaw.displayHex else repositoryRaw.errorDescription
+                            },
                             identityStatus = identity?.let { (response, vin) ->
                                 when {
                                     vin != null -> "VIN read from UDS DID F190"
