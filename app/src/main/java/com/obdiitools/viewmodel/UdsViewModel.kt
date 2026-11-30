@@ -61,6 +61,12 @@ class UdsViewModel @Inject constructor(
     private val _nissanProbeStatus = MutableStateFlow<String?>(null)
     val nissanProbeStatus: StateFlow<String?> = _nissanProbeStatus.asStateFlow()
 
+    private val _mode21Identifier = MutableStateFlow("41")
+    val mode21Identifier: StateFlow<String> = _mode21Identifier.asStateFlow()
+
+    private val _mode21Result = MutableStateFlow<String?>(null)
+    val mode21Result: StateFlow<String?> = _mode21Result.asStateFlow()
+
     fun startNissanDiscovery() {
         if (_isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null) return
         val address = if (_selectedEcu.value == KnownEcu.CUSTOM) _customAddress.value else _selectedEcu.value.address
@@ -93,6 +99,41 @@ class UdsViewModel @Inject constructor(
     fun setPrefix(prefix: String) { _prefixInput.value = prefix.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(2) }
     fun setDid(did: String) { _didInput.value = did.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(4) }
     fun clearHistory() { _responses.value = emptyList() }
+
+    fun setMode21Identifier(value: String) {
+        _mode21Identifier.value = value.uppercase()
+            .filter { it in '0'..'9' || it in 'A'..'F' }
+            .take(2)
+        _mode21Result.value = null
+    }
+
+    fun sendMode21Read() {
+        val ecu = _selectedEcu.value
+        val address = if (ecu == KnownEcu.CUSTOM) _customAddress.value else ecu.address
+        val identifier = _mode21Identifier.value
+        if (!address.matches(Regex("(?i)^[0-9A-F]{3}$")) ||
+            !identifier.matches(Regex("(?i)^[0-9A-F]{2}$")) ||
+            _isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null) return
+
+        viewModelScope.launch {
+            _isLoading.value = true
+            _mode21Result.value = null
+            repository.pausePolling()
+            try {
+                val raw = repository.readNissanLocalIdentifier(address, identifier)
+                _mode21Result.value = if (raw.isBlank()) {
+                    "ECU $address — request 21$identifier: no response"
+                } else {
+                    "ECU $address — request 21$identifier\\n$raw"
+                }
+            } catch (e: Exception) {
+                _mode21Result.value = "ECU $address — request 21$identifier failed: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+                repository.resumePolling()
+                _isLoading.value = false
+            }
+        }
+    }
 
     fun startEcuScan() {
         if (_scanProgress.value != null || _isLoading.value) return
