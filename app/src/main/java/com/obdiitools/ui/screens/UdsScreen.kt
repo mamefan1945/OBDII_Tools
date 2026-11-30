@@ -89,6 +89,10 @@ fun UdsScreen(
     val nissanProbeStatus by viewModel.nissanProbeStatus.collectAsState()
     val mode21Identifier by viewModel.mode21Identifier.collectAsState()
     val mode21Result by viewModel.mode21Result.collectAsState()
+    val rollingScanRunning by viewModel.rollingScanRunning.collectAsState()
+    val rollingScanResults by viewModel.rollingScanResults.collectAsState()
+    val rollingScanStatus by viewModel.rollingScanStatus.collectAsState()
+    val rollingScanSampleCount by viewModel.rollingScanSampleCount.collectAsState()
     val isScanning = scanProgress != null
 
     Scaffold(
@@ -370,6 +374,63 @@ fun UdsScreen(
                 }
             }
 
+            // ── Rolling Nissan Mode 21 capture ─────────────────────────────
+            item {
+                HorizontalDivider(color = SurfaceBorder)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "ROLLING MODE 21 CAPTURE (60 SECONDS)",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Repeatedly reads every positive non-boundary identifier from the completed sweep on the selected ECU. Polling is paused during capture. This is a sequential scan, not a 10 ms CONSULT-rate capture. Start before driving; do not operate the phone while moving.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { if (rollingScanRunning) viewModel.stopRollingMode21Scan() else viewModel.startRollingMode21Scan() },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = rollingScanRunning || (!isLoading && !isScanning && nissanProbeProgress == null && nissanProbeResults.any { " | POSITIVE | " in it }),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (rollingScanRunning) NeonRed.copy(alpha = 0.18f) else NeonGreen.copy(alpha = 0.15f),
+                        disabledContainerColor = SurfaceBorder.copy(alpha = 0.2f),
+                    ),
+                ) {
+                    Text(
+                        if (rollingScanRunning) "STOP ROLLING SCAN" else "START 60-SECOND ROLLING SCAN",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = if (rollingScanRunning) NeonRed else NeonGreen,
+                    )
+                }
+                rollingScanStatus?.let { status ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(status, fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary)
+                }
+                if (rollingScanRunning || rollingScanResults.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("$rollingScanSampleCount samples captured", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = NeonGreen)
+                }
+                if (rollingScanResults.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "CSV — long-press to select and copy",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                    )
+                    SelectionContainer {
+                        Text(rollingScanResults.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextPrimary)
+                    }
+                }
+            }
             // ── Manual Nissan Mode 21 local-identifier read ────────────────
             item {
                 HorizontalDivider(color = SurfaceBorder)
