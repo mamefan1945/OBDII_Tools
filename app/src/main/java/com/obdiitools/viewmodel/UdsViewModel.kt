@@ -126,6 +126,7 @@ class UdsViewModel @Inject constructor(
         }
         rollingScanJob = viewModelScope.launch {
             _rollingScanRunning.value = true
+            _isLoading.value = true
             _rollingScanResults.value = emptyList()
             _rollingScanSampleCount.value = 0
             _rollingScanStatus.value = "Capturing 0x$address for 60 seconds across ${identifiers.size} positive identifiers: ${identifiers.joinToString(", ")}"
@@ -144,6 +145,7 @@ class UdsViewModel @Inject constructor(
             } finally {
                 repository.resumePolling()
                 _rollingScanRunning.value = false
+                _isLoading.value = false
                 rollingScanJob = null
             }
         }
