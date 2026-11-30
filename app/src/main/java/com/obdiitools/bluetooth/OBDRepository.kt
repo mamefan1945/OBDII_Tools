@@ -309,6 +309,29 @@ class OBDRepository @Inject constructor(
     }
 
     /**
+     * Reads one Nissan Mode 21 local identifier from a selected physical ECU.
+     * The request is restricted to service 0x21 plus a single-byte identifier;
+     * no session, coding, reset, security, or actuator commands are exposed.
+     * The complete adapter response is returned without interpreting its data.
+     */
+    suspend fun readNissanLocalIdentifier(ecuAddress: String, identifier: String): String {
+        val conn = connection ?: return ""
+        if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$")) ||
+            !identifier.matches(Regex("(?i)^[0-9A-F]{2}$"))) return ""
+        return conn.withTransaction {
+            val tx = this
+            try {
+                tx.query("ATSH ${ecuAddress.uppercase()}", 400)
+                tx.queryLines("21${identifier.uppercase()}", 1800).joinToString(" | ")
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { tx.query("ATSH 7DF", 300) }
+                }
+            }
+        }
+    }
+
+    /**
      * Identifies the transmission with Nissan enhanced diagnostic reads before
      * attempting live-data decoding. Only read/session-selection requests are
      * used; erase, reset, programming, security-access and actuator operations
