@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -421,12 +422,14 @@ fun UdsScreen(
                 }
                 mode21Result?.let { result ->
                     Spacer(Modifier.height(8.dp))
-                    Text(
-                        result,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = if (result.contains("no response") || result.contains("failed")) NeonOrange else NeonGreen,
-                    )
+                    SelectionContainer {
+                        Text(
+                            result,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = if (result.contains("no response") || result.contains("failed")) NeonOrange else NeonGreen,
+                        )
+                    }
                 }
             }
 
