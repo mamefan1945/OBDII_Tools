@@ -200,7 +200,7 @@ class UdsViewModel @Inject constructor(
         val chunks = mutableListOf<String>()
         var current = StringBuilder()
         lines.forEach { line ->
-            val addition = if (current.isEmpty()) line else "\\n$line"
+            val addition = if (current.isEmpty()) line else "\n$line"
             if (current.length + addition.length > maxChunkChars && current.isNotEmpty()) {
                 chunks.add(current.toString())
                 current = StringBuilder(line)
@@ -211,7 +211,7 @@ class UdsViewModel @Inject constructor(
         if (current.isNotEmpty()) chunks.add(current.toString())
         val total = chunks.size
         return chunks.mapIndexed { index, content ->
-            "CHUNK ${index + 1}/$total (copy this section only)\\n$content"
+            "CHUNK ${index + 1}/$total (copy this section only)\n$content"
         }
     }
 
