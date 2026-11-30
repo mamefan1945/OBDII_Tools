@@ -80,7 +80,7 @@ interface SessionDao {
 
     @Query("""
         UPDATE session_data_points SET
-            cvtSpeedKph = :cvtSpeedKph, cvtEngineRpm = :cvtEngineRpm,
+            cvtSpeedKph = :cvtSpeedKph, cvtSpeedAuxByte6Raw = :cvtSpeedAuxByte6Raw, cvtEngineRpm = :cvtEngineRpm,
             cvtSlipRpm = :cvtSlipRpm, cvtTempC = :cvtTempC, cvtRatio = :cvtRatio,
             cvtPrimaryPressureMpa = :cvtPrimaryPressureMpa,
             cvtSecondaryPressureMpa = :cvtSecondaryPressureMpa,
@@ -88,7 +88,7 @@ interface SessionDao {
         WHERE id = :id
     """)
     suspend fun updatePointWithCvt(
-        id: Long, cvtSpeedKph: Int?, cvtEngineRpm: Int?, cvtSlipRpm: Int?,
+        id: Long, cvtSpeedKph: Int?, cvtSpeedAuxByte6Raw: Int?, cvtEngineRpm: Int?, cvtSlipRpm: Int?,
         cvtTempC: Int?, cvtRatio: Float?, cvtPrimaryPressureMpa: Float?,
         cvtSecondaryPressureMpa: Float?, cvtTargetSecondaryPressureMpa: Float?,
     )
