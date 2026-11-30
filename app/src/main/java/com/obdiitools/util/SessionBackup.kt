@@ -153,6 +153,7 @@ object SessionBackup {
                 mafGramsPerSec = o.nullableFloat("mafGramsPerSec"),
                 batteryVoltage = o.nullableFloat("batteryVoltage"),
                 cvtSpeedKph = o.nullableInt("cvtSpeedKph"),
+                cvtSpeedAuxByte6Raw = o.nullableInt("cvtSpeedAuxByte6Raw"),
                 cvtEngineRpm = o.nullableInt("cvtEngineRpm"),
                 cvtSlipRpm = o.nullableInt("cvtSlipRpm"),
                 cvtTempC = o.nullableInt("cvtTempC"),
