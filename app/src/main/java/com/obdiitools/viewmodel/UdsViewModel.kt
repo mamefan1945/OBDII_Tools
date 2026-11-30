@@ -58,6 +58,7 @@ class UdsViewModel @Inject constructor(
     val nissanProbeProgress: StateFlow<Pair<Int, Int>?> = _nissanProbeProgress.asStateFlow()
 
     private val _nissanProbeResults = MutableStateFlow<List<String>>(emptyList())
+    private val _nissanProbeEcuAddress = MutableStateFlow<String?>(null)
     val nissanProbeResults: StateFlow<List<String>> = _nissanProbeResults.asStateFlow()
 
     private val _nissanProbeStatus = MutableStateFlow<String?>(null)
@@ -84,6 +85,7 @@ class UdsViewModel @Inject constructor(
                     _nissanProbeProgress.value = done to total
                 }
                 _nissanProbeResults.value = hits
+                _nissanProbeEcuAddress.value = address
                 val positiveCount = hits.count { " | POSITIVE | " in it }
                 val negativeCount = hits.count { " | NRC " in it }
                 val noResponseCount = hits.count { " | NO RESPONSE | " in it }
@@ -113,6 +115,10 @@ class UdsViewModel @Inject constructor(
         if (_rollingScanRunning.value || _isLoading.value || _scanProgress.value != null || _nissanProbeProgress.value != null) return
         val address = if (_selectedEcu.value == KnownEcu.CUSTOM) _customAddress.value else _selectedEcu.value.address
         if (!address.matches(Regex("(?i)^[0-9A-F]{3}$"))) return
+        if (_nissanProbeEcuAddress.value != address) {
+            _rollingScanStatus.value = "Run a full Mode 21 sweep on selected ECU 0x$address first; the current sweep belongs to ${_nissanProbeEcuAddress.value ?: "no ECU"}."
+            return
+        }
         // Use only identifiers that positively responded in the completed sweep.
         // Skip boundary/support-like IDs; retain ordinary IDs including 02 as a stable control.
         val identifiers = _nissanProbeResults.value
