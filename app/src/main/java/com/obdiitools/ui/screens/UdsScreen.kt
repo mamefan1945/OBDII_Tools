@@ -421,13 +421,23 @@ fun UdsScreen(
                 if (rollingScanResults.isNotEmpty()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "CSV — long-press to select and copy",
+                        "COMPACT RESULTS — copy one numbered chunk at a time",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                         color = TextSecondary,
                     )
-                    SelectionContainer {
-                        Text(rollingScanResults.joinToString("\n"), fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextPrimary)
+                    rollingScanResults.forEachIndexed { index, chunk ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "CHUNK ${index + 1} OF ${rollingScanResults.size} — long-press to select and copy",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonCyan,
+                        )
+                        SelectionContainer {
+                            Text(chunk, fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextPrimary)
+                        }
                     }
                 }
             }
