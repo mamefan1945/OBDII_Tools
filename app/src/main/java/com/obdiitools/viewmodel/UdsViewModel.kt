@@ -82,7 +82,11 @@ class UdsViewModel @Inject constructor(
                     _nissanProbeProgress.value = done to total
                 }
                 _nissanProbeResults.value = hits
-                _nissanProbeStatus.value = if (hits.isEmpty()) "Probe completed: no positive Mode 21 responses were received from $address." else "Probe completed: ${hits.size} positive response(s) from $address."
+                val positiveCount = hits.count { " | POSITIVE | " in it }
+                val negativeCount = hits.count { " | NRC " in it }
+                val noResponseCount = hits.count { " | NO RESPONSE | " in it }
+                _nissanProbeStatus.value =
+                    "Sweep complete on 0x$address: $positiveCount positive, $negativeCount negative, $noResponseCount no-response (256 requests).";
             } catch (e: Exception) {
                 _nissanProbeStatus.value = "Probe failed: ${e.message ?: e.javaClass.simpleName}"
             } finally {

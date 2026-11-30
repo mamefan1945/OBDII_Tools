@@ -274,9 +274,10 @@ class OBDRepository @Inject constructor(
 
     /**
      * Read-only Nissan enhanced-diagnostic discovery.
-     * Probes Mode 21 local identifiers without changing ECU session, coding,
-     * adaptations, or actuator state. A positive 61 response is evidence that
-     * this ECU implements the service; it is not yet a decoded CVT data item.
+     * Sweeps all 256 Mode 21 local identifiers without changing ECU session,
+     * coding, adaptations, or actuator state. Every request is retained as a
+     * positive response, negative response (with NRC), or no-response result.
+     * Raw adapter text is preserved; no payload is interpreted as a sensor value.
      */
     suspend fun probeNissanLocalIdentifiers(
         ecuAddress: String,
@@ -292,11 +293,19 @@ class OBDRepository @Inject constructor(
                 for (identifier in 0x00..0xFF) {
                     val id = "%02X".format(identifier)
                     val lines = tx.queryLines("21$id", 350)
-                    val response = lines.map { it.replace(" ", "").uppercase() }
-                        .firstOrNull { it.startsWith("61$id") || it.startsWith("7F21") }
-                    if (response?.startsWith("61$id") == true) {
-                        hits.add("21$id -> $response")
+                    // ELM adapters may prefix a response with a frame index (for
+                    // example "0:") or SEARCHING text. Search the complete raw
+                    // adapter output rather than requiring the response at column 0.
+                    val raw = lines.joinToString(" | ").ifBlank { "NO DATA / no adapter response" }
+                    val compact = raw.replace(" ", "").uppercase()
+                    val positive = compact.contains("61$id")
+                    val negativeMatch = Regex("7F21([0-9A-F]{2})").find(compact)
+                    val result = when {
+                        positive -> "POSITIVE"
+                        negativeMatch != null -> "NRC ${negativeMatch.groupValues[1]}"
+                        else -> "NO RESPONSE"
                     }
+                    hits.add("21$id | $result | $raw")
                     onProgress(identifier + 1, 256)
                 }
             } finally {

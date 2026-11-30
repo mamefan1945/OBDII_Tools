@@ -296,7 +296,7 @@ fun UdsScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Read-only test of Nissan Mode 21 local identifiers at the selected ECU address. This does not change ECU settings or activate components.",
+                    "Sweeps every Nissan Mode 21 local identifier from 00 through FF at the selected ECU. Positive responses, NRCs, and no-responses are retained with raw adapter text. Read-only; no coding or actuator commands.",
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
                     color = TextSecondary,
@@ -312,7 +312,7 @@ fun UdsScreen(
                     ),
                 ) {
                     Text(
-                        if (nissanProbeProgress != null) "PROBING NISSAN DATA…" else "PROBE NISSAN DATA IDENTIFIERS",
+                        if (nissanProbeProgress != null) "SWEEPING MODE 21…" else "SWEEP ALL MODE 21 IDs (00–FF)",
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         color = NeonOrange,
@@ -336,18 +336,26 @@ fun UdsScreen(
                 if (nissanProbeProgress == null && nissanProbeResults.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "${nissanProbeResults.size} POSITIVE RESPONSE(S)",
+                        "COMPLETE MODE 21 SWEEP — 256 REQUESTS",
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
                         color = NeonGreen,
                     )
-                    nissanProbeResults.forEach { hit ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Long-press the report to select and copy the raw results. Boundary identifiers (00, 20, 40…) are shown as raw replies; bitmap meaning is not assumed.",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    SelectionContainer {
                         Text(
-                            hit,
+                            nissanProbeResults.joinToString("\n"),
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = NeonGreen,
+                            fontSize = 10.sp,
+                            color = TextPrimary,
                         )
                     }
                 }
