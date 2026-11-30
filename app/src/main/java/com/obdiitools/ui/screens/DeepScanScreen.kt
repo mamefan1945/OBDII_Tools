@@ -305,6 +305,9 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
             lines += "Note: F190 VIN is vehicle-level data and does not by itself identify this ECU's module function"
         }
         ecu.identityStatus?.let { lines += "Identity: $it" }
+        ecu.ecuPartNumber?.let { lines += "ECU part number (UDS F187): $it" }
+        ecu.partNumberStatus?.let { lines += "Part-number probe: $it" }
+        ecu.rawPartNumberResponse?.let { lines += "F187 response data: $it" }
         lines += "Mode 01 advertised PIDs (${ecu.mode01Pids.size}):"
         ecu.mode01Pids.forEach { lines += "  ${it.code} — ${it.name}" }
         lines += "Mode 01 verified decodable (two reads): ${ecu.validatedCount}"
@@ -340,7 +343,8 @@ private fun DeepScanInfoPanel(
             InfoLine("1", "Scans 136 candidate 11-bit request addresses (0x700–0x77F and 0x7E0–0x7E7) for responding modules.")
             InfoLine("2", "Reads each ECU’s Mode 01 support bitmask, then validates advertised PIDs with two real responses and successful decoding. The report separates advertised from verified readings.")
             InfoLine("3", "Reuses the VIN retrieved during Bluetooth connection and reports whether it came from Mode 09 PID 02 or UDS F190. A responding CAN address is not treated as proof of a module name.")
-            InfoLine("4", "Runs compatible manufacturer-specific read-only checks automatically when the VIN decoder confirms a supported vehicle, then includes the results in this report.")
+            InfoLine("4", "Reads UDS ECU part-number DID F187 from each responding module when supported. This can help identify modules without guessing from CAN addresses.")
+            InfoLine("5", "Runs compatible manufacturer-specific read-only checks automatically when the VIN decoder confirms a supported vehicle, then includes the results in this report.")
             Text(
                 "This takes 2–5 minutes depending on how many ECUs respond.",
                 fontFamily = FontFamily.Monospace,
@@ -482,6 +486,22 @@ private fun EcuResultCard(result: DeepScanViewModel.EcuResult) {
                     )
                 }
                 result.identityStatus?.let { status ->
+                    Text(
+                        status,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = TextSecondary,
+                    )
+                }
+                result.ecuPartNumber?.let { partNumber ->
+                    Text(
+                        "PART NO  $partNumber",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = NeonGreen,
+                    )
+                }
+                result.partNumberStatus?.let { status ->
                     Text(
                         status,
                         fontFamily = FontFamily.Monospace,
