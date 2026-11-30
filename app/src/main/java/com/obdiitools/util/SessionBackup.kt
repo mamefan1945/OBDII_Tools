@@ -67,6 +67,7 @@ object SessionBackup {
                         .put("mafGramsPerSec", p.mafGramsPerSec ?: JSONObject.NULL)
                         .put("batteryVoltage", p.batteryVoltage ?: JSONObject.NULL)
                         .put("cvtSpeedKph", p.cvtSpeedKph ?: JSONObject.NULL)
+                        .put("cvtSpeedAuxByte6Raw", p.cvtSpeedAuxByte6Raw ?: JSONObject.NULL)
                         .put("cvtEngineRpm", p.cvtEngineRpm ?: JSONObject.NULL)
                         .put("cvtSlipRpm", p.cvtSlipRpm ?: JSONObject.NULL)
                         .put("cvtTempC", p.cvtTempC ?: JSONObject.NULL)
