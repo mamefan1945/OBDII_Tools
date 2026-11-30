@@ -25,6 +25,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
@@ -46,6 +47,8 @@ class ELM327BleConnection(
     @Volatile private var rxChar: BluetoothGattCharacteristic? = null
 
     @Volatile private var connected = false
+    private val monitorNotificationCount = AtomicLong(0)
+    private val monitorDroppedNotificationCount = AtomicLong(0)
     @Volatile private var _lastByteReceivedMs: Long = System.currentTimeMillis()
     override val lastByteReceivedMs: Long get() = _lastByteReceivedMs
     override fun resetActivityTimer() { _lastByteReceivedMs = System.currentTimeMillis() }
@@ -200,7 +203,10 @@ class ELM327BleConnection(
             @Suppress("DEPRECATION")
             val bytes = characteristic.value
             AppLogger.v(TAG, "onCharacteristicChanged (deprecated) ${bytes?.size ?: 0} bytes")
-            if (bytes != null) rxChannel.trySend(bytes)
+            if (bytes != null) {
+                monitorNotificationCount.incrementAndGet()
+                if (rxChannel.trySend(bytes).isFailure) monitorDroppedNotificationCount.incrementAndGet()
+            }
         }
 
         override fun onCharacteristicChanged(
@@ -210,7 +216,8 @@ class ELM327BleConnection(
         ) {
             if (characteristic.uuid != rxChar?.uuid) return
             AppLogger.v(TAG, "onCharacteristicChanged ${value.size} bytes: ${value.take(20).map { it.toInt().toChar() }.joinToString("")}")
-            rxChannel.trySend(value)
+            monitorNotificationCount.incrementAndGet()
+            if (rxChannel.trySend(value).isFailure) monitorDroppedNotificationCount.incrementAndGet()
         }
     }
 
@@ -345,7 +352,17 @@ class ELM327BleConnection(
 
     override fun canMonitorFlow(): Flow<String> = flow {
         val sb = StringBuilder()
+        val notificationStart = monitorNotificationCount.get()
+        val droppedStart = monitorDroppedNotificationCount.get()
+        var adapterIdentity = "<not queried>"
+        var activeProtocol = "<not queried>"
         try {
+            // Capture adapter/protocol identity before entering the raw monitor.
+            // These are read-only ELM commands and do not force a CAN protocol.
+            adapterIdentity = readMonitorAtCommand("ATI")
+            activeProtocol = readMonitorAtCommand("ATDPN")
+            AppLogger.i(TAG, "CAN monitor adapter=$adapterIdentity protocol=$activeProtocol")
+
             sendRaw("ATS1")
             Thread.sleep(100)
             drainRxChannel()
@@ -364,7 +381,17 @@ class ELM327BleConnection(
                                 if (line.isNotBlank() && !line.startsWith(">")) emit(line)
                                 sb.clear()
                             }
-                            c == '>' -> throw java.io.IOException("Adapter returned to command prompt; ATMA stopped")
+                            c == '>' -> {
+                                val notifications = monitorNotificationCount.get() - notificationStart
+                                val dropped = monitorDroppedNotificationCount.get() - droppedStart
+                                val trailing = sb.toString().trim().ifBlank { "<empty>" }
+                                throw java.io.IOException(
+                                    "Adapter returned to command prompt during ATMA; " +
+                                        "adapter=$adapterIdentity; protocol=$activeProtocol; " +
+                                        "BLE notifications=$notifications; dropped=$dropped; " +
+                                        "partial_line=$trailing"
+                                )
+                            }
                             else -> sb.append(c)
                         }
                     }
@@ -387,6 +414,13 @@ class ELM327BleConnection(
                 }
             }
         }
+    }
+
+    private fun readMonitorAtCommand(command: String): String {
+        drainRxChannel()
+        sendRaw(command)
+        val response = readResponseLines(1200)
+        return response.joinToString("|").ifBlank { "<no response>" }
     }
 
     override fun close() {
