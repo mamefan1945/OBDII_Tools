@@ -87,6 +87,9 @@ fun UdsScreen(
     val nissanProbeProgress by viewModel.nissanProbeProgress.collectAsState()
     val nissanProbeResults by viewModel.nissanProbeResults.collectAsState()
     val nissanProbeStatus by viewModel.nissanProbeStatus.collectAsState()
+    val nissanIdentityProgress by viewModel.nissanIdentityProgress.collectAsState()
+    val nissanIdentityResults by viewModel.nissanIdentityResults.collectAsState()
+    val nissanIdentityStatus by viewModel.nissanIdentityStatus.collectAsState()
     val mode21Identifier by viewModel.mode21Identifier.collectAsState()
     val mode21Result by viewModel.mode21Result.collectAsState()
     val rollingScanRunning by viewModel.rollingScanRunning.collectAsState()
@@ -370,6 +373,87 @@ fun UdsScreen(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = if (nissanProbeResults.isEmpty()) NeonOrange else NeonGreen,
+                    )
+                }
+            }
+
+            // ── Focused Nissan ECU identity comparison ───────────────────
+            item {
+                HorizontalDivider(color = SurfaceBorder)
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "NISSAN ECU IDENTITY COMPARISON — MODE 21 / ID 02",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = NeonCyan,
+                    letterSpacing = 1.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Reads only 21 02 on the ten diagnostic addresses already discovered on this Sentra. Printable response bytes are also shown as ASCII. This is an identification fingerprint check, not a new 256-ID sweep; ECU labels are not guessed.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = TextSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { viewModel.startNissanIdentityScan() },
+                    enabled = !isLoading && !isScanning && nissanProbeProgress == null && nissanIdentityProgress == null,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NeonCyan.copy(alpha = 0.15f),
+                        disabledContainerColor = SurfaceBorder.copy(alpha = 0.2f),
+                    ),
+                ) {
+                    Text(
+                        if (nissanIdentityProgress != null) "CHECKING ECU IDENTIFIERS…" else "COMPARE MODE 21 ID 02 ON ALL 10 ECUs",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = NeonCyan,
+                    )
+                }
+                nissanIdentityProgress?.let { (done, total) ->
+                    Spacer(Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { if (total > 0) done.toFloat() / total else 0f },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = NeonCyan,
+                        trackColor = SurfaceBorder.copy(alpha = 0.3f),
+                    )
+                    Text(
+                        "$done / $total ECU addresses checked",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                    )
+                }
+                if (nissanIdentityResults.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "RAW ECU ID RESPONSES — LONG-PRESS TO COPY",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = NeonGreen,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    SelectionContainer {
+                        Text(
+                            nissanIdentityResults.joinToString("\n"),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+                nissanIdentityStatus?.let { status ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        status,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = if (nissanIdentityResults.isEmpty()) NeonOrange else NeonGreen,
                     )
                 }
             }
