@@ -124,7 +124,7 @@ class UdsViewModel @Inject constructor(
                 _mode21Result.value = if (raw.isBlank()) {
                     "ECU $address — request 21$identifier: no response"
                 } else {
-                    "ECU $address — request 21$identifier\\n$raw"
+                    "ECU $address — request 21$identifier\n$raw"
                 }
             } catch (e: Exception) {
                 _mode21Result.value = "ECU $address — request 21$identifier failed: ${e.message ?: e.javaClass.simpleName}"
