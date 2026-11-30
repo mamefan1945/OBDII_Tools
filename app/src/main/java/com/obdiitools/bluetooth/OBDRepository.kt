@@ -341,6 +341,50 @@ class OBDRepository @Inject constructor(
     }
 
     /**
+     * Repeatedly samples previously discovered Nissan Mode 21 identifiers.
+     * Output is CSV: elapsed_ms,identifier,raw_response. Read-only.
+     */
+    suspend fun rollingScanNissanLocalIdentifiers(
+        ecuAddress: String,
+        identifiers: List<String>,
+        durationMs: Long = 60_000L,
+        onSample: (count: Int) -> Unit = {},
+    ): List<String> {
+        val conn = connection ?: return emptyList()
+        val address = ecuAddress.uppercase()
+        val ids = identifiers.map { it.uppercase() }
+            .filter { it.matches(Regex("^[0-9A-F]{2}$")) }
+            .distinct()
+        if (!address.matches(Regex("^[0-9A-F]{3}$")) || ids.isEmpty()) return emptyList()
+
+        return conn.withTransaction {
+            val tx = this
+            val rows = mutableListOf<String>()
+            val startedAt = SystemClock.elapsedRealtime()
+            try {
+                tx.query("ATSH $address", 400)
+                rows.add("elapsed_ms,identifier,raw_response")
+                var index = 0
+                while (SystemClock.elapsedRealtime() - startedAt < durationMs) {
+                    val identifier = ids[index % ids.size]
+                    val elapsed = SystemClock.elapsedRealtime() - startedAt
+                    val raw = tx.queryLines("21$identifier", 700)
+                        .joinToString(" | ")
+                        .ifBlank { "NO DATA" }
+                    val escaped = raw.replace("\"", "\"\"")
+                    rows.add("$elapsed,$identifier,\"$escaped\"")
+                    onSample(rows.size - 1)
+                    index++
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { tx.query("ATSH 7DF", 300) }
+                }
+            }
+            rows
+        }
+    }
+    /**
      * Identifies the transmission with Nissan enhanced diagnostic reads before
      * attempting live-data decoding. Only read/session-selection requests are
      * used; erase, reset, programming, security-access and actuator operations
