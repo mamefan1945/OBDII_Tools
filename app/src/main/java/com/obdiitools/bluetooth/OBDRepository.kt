@@ -318,42 +318,6 @@ class OBDRepository @Inject constructor(
     }
 
     /**
-     * Reads Nissan Mode 21 identifier 02 from the discovered ECU request
-     * addresses. This identifier has returned an ECU part-number suffix on the
-     * Sentra BCM; all responses remain raw and are not classified here.
-     */
-    suspend fun probeNissanEcuIdentityIdentifier02(
-        ecuAddresses: List<String>,
-        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): List<String> {
-        val conn = connection ?: return emptyList()
-        val addresses = ecuAddresses.map { it.uppercase() }
-            .filter { it.matches(Regex("^[0-9A-F]{3}$")) }
-            .distinct()
-        if (addresses.isEmpty()) return emptyList()
-
-        return conn.withTransaction {
-            val tx = this
-            val results = mutableListOf<String>()
-            try {
-                addresses.forEachIndexed { index, address ->
-                    tx.query("ATSH $address", 400)
-                    val raw = tx.queryLines("2102", 1000)
-                        .joinToString(" | ")
-                        .ifBlank { "NO DATA" }
-                    results.add("$address | $raw")
-                    onProgress(index + 1, addresses.size)
-                }
-            } finally {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATSH 7DF", 300) }
-                }
-            }
-            results
-        }
-    }
-
-    /**
      * Reads one Nissan Mode 21 local identifier from a selected physical ECU.
      * The request is restricted to service 0x21 plus a single-byte identifier;
      * no session, coding, reset, security, or actuator commands are exposed.
