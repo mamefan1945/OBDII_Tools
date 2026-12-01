@@ -33,6 +33,8 @@ For CVT7 telemetry, continue to require independently verified ECU identity, req
 
 The APK's manual CVT7 profile directly links command ID 1100 to request `2101`, configures the request header as `7E1`, and uses response filter `7E9`. The Java formatter's `ic.f()` reads the response as an 83-byte-or-longer array whose indexes include the leading `61 01` bytes. It requires the adapter framing prefix `07A`, concatenates numbered ELM fragments, and applies an additional check when byte index 86 is present: that byte must be no greater than 4.
 
+The reference formatter also reads byte index 6 as an alternate speed-related value. Its physical meaning and units are not established by the decompiled Java; OBDII Tools retains it as an unidentified raw byte only and does not convert it to speed.
+
 The directly decoded fields now implemented in `NissanCvt7Protocol.parseLiveData()` are:
 
 | Byte index (zero-based) | Conversion | OBDII Tools field |
