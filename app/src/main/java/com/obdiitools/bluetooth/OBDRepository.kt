@@ -307,6 +307,55 @@ class OBDRepository @Inject constructor(
     }
 
     /**
+     * Probes Car Scanner's 2019+ Versa N18 CVT speed DIDs on the Sentra's
+     * identified CVT7 TCM address. These are read-only Mode 22 requests; the
+     * profile uses 10C0 to enter its diagnostic session and 1081 to close it.
+     * Raw responses are retained because the Versa profile is not confirmed
+     * for the 2016 Sentra and must not replace the current live-speed decoder.
+     */
+    suspend fun probeNissanCvtSpeedDids(): List<Pair<String, String>> {
+        val conn = connection ?: return emptyList()
+        val request = "7E1"
+        val response = "7E9"
+        val commands = listOf("10C0", "221101", "221102", "221103")
+        return conn.withTransaction {
+            val tx = this
+            val results = mutableListOf<Pair<String, String>>()
+            var sessionAttempted = false
+            try {
+                tx.query("ATSH $request", 400)
+                tx.query("ATFCSH $request", 300)
+                tx.query("ATFCSD300010", 300)
+                tx.query("ATFCSM1", 300)
+                tx.query("ATAL", 300)
+                tx.query("ATCRA $response", 300)
+                for (command in commands) {
+                    if (command == "10C0") sessionAttempted = true
+                    val raw = tx.queryLines(command, 1800)
+                        .joinToString("\n")
+                        .ifBlank { "NO DATA / no adapter response" }
+                    results += command to raw
+                }
+            } finally {
+                if (sessionAttempted) {
+                    val closeRaw = runCatching {
+                        tx.queryLines("1081", 1200).joinToString("\n")
+                            .ifBlank { "NO DATA / no adapter response" }
+                    }.getOrDefault("ERROR: failed to send session-close command")
+                    results += "1081" to closeRaw
+                }
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { tx.query("ATCRA", 300) }
+                    runCatching { tx.query("ATFCSM0", 300) }
+                    runCatching { tx.query("ATNL", 300) }
+                    runCatching { tx.query("ATSH 7DF", 300) }
+                }
+            }
+            results
+        }
+    }
+
+    /**
      * Sends an overridden UDS header and request as one serialized operation,
      * restoring the normal functional-request header even if the request fails.
      */
