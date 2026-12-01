@@ -107,7 +107,10 @@ class SessionRepository @Inject constructor(
                     )
                     if (nearbyObdPoint != null) {
                         dao.updatePointWithGps(
-                            nearbyObdPoint.id, location.latitude, location.longitude, location.accuracy
+                            nearbyObdPoint.id, location.latitude, location.longitude, location.accuracy,
+                            location.takeIf { it.hasSpeed() }?.speed?.times(3.6f),
+                            location.time,
+                            location.takeIf { it.hasSpeedAccuracy() }?.speedAccuracyMetersPerSecond,
                         )
                     } else {
                         dao.insertDataPoint(
@@ -117,6 +120,9 @@ class SessionRepository @Inject constructor(
                                 latitude = location.latitude,
                                 longitude = location.longitude,
                                 accuracy = location.accuracy,
+                                gpsSpeedKph = location.takeIf { it.hasSpeed() }?.speed?.times(3.6f),
+                                gpsTimestampMs = location.time,
+                                gpsSpeedAccuracyMps = location.takeIf { it.hasSpeedAccuracy() }?.speedAccuracyMetersPerSecond,
                             )
                         )
                     }
