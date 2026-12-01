@@ -308,6 +308,14 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
         ecu.ecuPartNumber?.let { lines += "ECU part number (UDS F187): $it" }
         ecu.partNumberStatus?.let { lines += "Part-number probe: $it" }
         ecu.rawPartNumberResponse?.let { lines += "F187 response data: $it" }
+        if (ecu.nissanProbeResults.isNotEmpty()) {
+            lines += "NISSAN ENHANCED ECU IDENTIFICATION — request 0x${ecu.address}"
+            lines += "Car Scanner Nissan commands; raw adapter responses:"
+            ecu.nissanProbeResults.forEach { probe ->
+                lines += "  0x${probe.requestAddress} → 0x${probe.responseAddress}  ${probe.command}: ${probe.rawResponse}"
+            }
+            lines += "10C0 opens a temporary diagnostic session; 1081 is sent afterward to close it."
+        }
         lines += "Mode 01 advertised PIDs (${ecu.mode01Pids.size}):"
         ecu.mode01Pids.forEach { lines += "  ${it.code} — ${it.name}" }
         lines += "Mode 01 verified decodable (two reads): ${ecu.validatedCount}"
@@ -344,7 +352,7 @@ private fun DeepScanInfoPanel(
             InfoLine("2", "Reads each ECU’s Mode 01 support bitmask, then validates advertised PIDs with two real responses and successful decoding. The report separates advertised from verified readings.")
             InfoLine("3", "Reuses the VIN retrieved during Bluetooth connection and reports whether it came from Mode 09 PID 02 or UDS F190. A responding CAN address is not treated as proof of a module name.")
             InfoLine("4", "Reads UDS ECU part-number DID F187 from each responding module when supported. This can help identify modules without guessing from CAN addresses.")
-            InfoLine("5", "Runs compatible manufacturer-specific read-only checks automatically when the VIN decoder confirms a supported vehicle, then includes the results in this report.")
+            InfoLine("5", "For VIN-confirmed Nissan vehicles, runs Car Scanner's Nissan ECU identification requests against known request/response pairs, including ABS 0x740 → 0x760.")
             Text(
                 "This takes 2–5 minutes depending on how many ECUs respond.",
                 fontFamily = FontFamily.Monospace,
@@ -509,6 +517,18 @@ private fun EcuResultCard(result: DeepScanViewModel.EcuResult) {
                         color = TextSecondary,
                     )
                 }
+
+                if (result.nissanProbeResults.any { probe ->
+                        probe.rawResponse.contains("61", ignoreCase = true) ||
+                            probe.rawResponse.contains("62", ignoreCase = true)
+                    }) {
+                    Text(
+                        "NISSAN ENHANCED IDENTIFICATION RESPONDED",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = NeonGreen,
+                    )
+                }
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
@@ -526,6 +546,42 @@ private fun EcuResultCard(result: DeepScanViewModel.EcuResult) {
                         color = TextSecondary,
                     )
                 }
+            }
+        }
+
+        if (result.nissanProbeResults.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "NISSAN ENHANCED IDENTIFICATION · RAW RESPONSES",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    color = NeonCyan,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+                result.nissanProbeResults.forEach { probe ->
+                    Text(
+                        "${probe.command} · 0x${probe.requestAddress} → 0x${probe.responseAddress}",
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = TextPrimary,
+                    )
+                    Text(
+                        probe.rawResponse,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        color = TextSecondary,
+                    )
+                }
+                Text(
+                    "10C0/1081 temporarily enter and leave Nissan's diagnostic session. Responses are retained raw; no sensor decoding is inferred.",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    color = TextSecondary,
+                )
             }
         }
 
