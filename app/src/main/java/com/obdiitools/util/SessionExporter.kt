@@ -123,7 +123,7 @@ object SessionExporter {
         columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
         if (options.includeGps) columns += listOf(
             "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph",
-            "gps_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
+            "gps_timestamp_ms", "obd_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
             "speed_calibration_sample",
         )
         sb.appendLine(columns.joinToString(","))
@@ -173,8 +173,9 @@ object SessionExporter {
                 pt.accuracy?.let { "%.1f".format(Locale.US, it) }.orEmpty(),
                 pt.gpsSpeedKph?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 pt.gpsTimestampMs?.toString().orEmpty(),
+                pt.obdTimestampMs?.toString().orEmpty(),
                 pt.gpsSpeedAccuracyMps?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
-                if (pt.gpsTimestampMs != null) (pt.gpsTimestampMs - pt.timestampMs).toString() else "",
+                if (pt.gpsTimestampMs != null && pt.obdTimestampMs != null) (pt.gpsTimestampMs - pt.obdTimestampMs).toString() else "",
                 SpeedCalibrationAnalyzer.isEligiblePair(pt).toString(),
             )
             sb.appendLine(row.joinToString(","))
