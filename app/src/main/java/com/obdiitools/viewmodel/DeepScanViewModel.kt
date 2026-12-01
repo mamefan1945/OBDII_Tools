@@ -73,6 +73,14 @@ class DeepScanViewModel @Inject constructor(
         val candidateSpeedKph: Int? = null,
     )
 
+    data class NissanEngineSpeedProbeResult(
+        val command: String,
+        val description: String,
+        val status: String,
+        val rawResponse: String,
+        val candidateSpeedKph: Double? = null,
+    )
+
     data class EcuResult(
         val address: String,
         val addressHint: String?,
@@ -126,6 +134,8 @@ class DeepScanViewModel @Inject constructor(
         val nissanMode21Results: List<NissanMode21ProbeResult> = emptyList(),
         val isProbingNissanCvtSpeed: Boolean = false,
         val nissanCvtSpeedResults: List<NissanCvtSpeedProbeResult> = emptyList(),
+        val isProbingNissanEngineSpeed: Boolean = false,
+        val nissanEngineSpeedResults: List<NissanEngineSpeedProbeResult> = emptyList(),
     )
 
     private val capturePreferences = appContext.getSharedPreferences("mazda_diagnostic_captures", Context.MODE_PRIVATE)
@@ -230,6 +240,7 @@ class DeepScanViewModel @Inject constructor(
                     mazdaDscDidResults = emptyList(),
                     nissanMode21Results = emptyList(),
                     nissanCvtSpeedResults = emptyList(),
+                    nissanEngineSpeedResults = emptyList(),
                 )
                 try {
                     delay(300)
@@ -484,10 +495,13 @@ class DeepScanViewModel @Inject constructor(
                         discoverNissanCvtMode22SpeedCandidates()
                         while (scanJob?.isActive == true) delay(100)
                         if (!isActive) return@launch
+                        discoverNissanEngineMode22SpeedCandidates()
+                        while (scanJob?.isActive == true) delay(100)
+                        if (!isActive) return@launch
                         _scanState.value = _scanState.value.copy(
                             isScanning = false,
                             progress = null,
-                            phase = "Complete — standard diagnostics, Mode 21 rechecks and CVT Mode 22 speed candidates finished",
+                            phase = "Complete — standard diagnostics, Mode 21 rechecks and Nissan engine/TCM speed candidates finished",
                         )
                         automaticNissanJob = null
                     }
@@ -855,6 +869,75 @@ class DeepScanViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Tests Car Scanner's Nissan engine-ECU speed PIDs on 7E0 -> 7E8.
+     * 221102 is byte A * 2 km/h; 2212A1 is unsigned AB / 10 km/h.
+     * These reference-app mappings are candidates, not yet confirmed on this Sentra.
+     */
+    fun discoverNissanEngineMode22SpeedCandidates() {
+        if (scanJob?.isActive == true) return
+        scanJob = viewModelScope.launch {
+            scanMutex.withLock {
+                repository.pausePolling()
+                val results = mutableListOf<NissanEngineSpeedProbeResult>()
+                _scanState.value = _scanState.value.copy(
+                    isProbingNissanEngineSpeed = true,
+                    nissanEngineSpeedResults = emptyList(),
+                )
+                try {
+                    val rawResults = try {
+                        repository.probeNissanEngineSpeedDids()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        listOf("ERROR" to ("ERROR: " + (error.message ?: "communication error")))
+                    }
+                    val descriptions = mapOf(
+                        "221102" to "Nissan vehicle speed — byte A × 2",
+                        "2212A1" to "Nissan vehicle speed — unsigned AB ÷ 10",
+                    )
+                    val responses = rawResults.toMap()
+                    listOf("221102", "2212A1").forEachIndexed { index, command ->
+                        if (!isActive) throw CancellationException("Nissan engine speed probe cancelled")
+                        _scanState.value = _scanState.value.copy(
+                            phase = "Nissan engine Mode 22 candidate — " + command + " (" + (index + 1) + "/2)",
+                        )
+                        val raw = responses[command] ?: if (rawResults.isEmpty()) {
+                            "NO DATA / no adapter response"
+                        } else "(command not returned)"
+                        val did = command.substring(2)
+                        val parsed = UdsResponse.parse("7E0", did, raw)
+                        val candidate = NissanSpeedProtocol.parseCarScannerEngineSpeedCandidate(parsed)
+                        val compact = raw.filter { it in "0123456789ABCDEFabcdef" }.uppercase()
+                        val nrc = Regex("7F22([0-9A-F]{2})").find(compact)?.groupValues?.get(1)
+                        val status = when {
+                            candidate != null -> "POSITIVE — " + candidate + " km/h profile candidate; not Sentra-verified"
+                            nrc != null -> "NEGATIVE — NRC " + nrc
+                            raw.startsWith("ERROR:", true) -> "ADAPTER ERROR"
+                            raw.contains("NO DATA", true) || raw.isBlank() -> "NO RESPONSE"
+                            compact.startsWith("62") -> "POSITIVE RESPONSE — raw only; payload incomplete"
+                            else -> "UNCLASSIFIED RESPONSE"
+                        }
+                        results += NissanEngineSpeedProbeResult(
+                            command = command,
+                            description = descriptions[command] ?: command,
+                            status = status,
+                            rawResponse = raw.ifBlank { "(no response)" },
+                            candidateSpeedKph = candidate,
+                        )
+                        _scanState.value = _scanState.value.copy(nissanEngineSpeedResults = results.toList())
+                        delay(80)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } finally {
+                    _scanState.value = _scanState.value.copy(isProbingNissanEngineSpeed = false)
+                    repository.resumePolling()
+                }
+            }
+        }
+    }
+
     fun cancelScan() {
         automaticMazdaJob?.cancel()
         automaticMazdaJob = null
@@ -862,7 +945,7 @@ class DeepScanViewModel @Inject constructor(
         automaticNissanJob = null
         scanJob?.cancel()
         _scanState.value = _scanState.value.copy(
-            isScanning = false, isProbingNissanMode21 = false, isProbingNissanCvtSpeed = false, isProbingMazda = false,
+            isScanning = false, isProbingNissanMode21 = false, isProbingNissanCvtSpeed = false, isProbingNissanEngineSpeed = false, isProbingMazda = false,
             isDiscoveringMazdaDscDids = false, progress = null, mazdaDidProgress = null,
             mazdaDscDidProgress = null, phase = "Cancelled"
         )
