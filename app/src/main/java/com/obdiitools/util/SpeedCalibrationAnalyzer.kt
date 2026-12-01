@@ -67,7 +67,7 @@ object SpeedCalibrationAnalyzer {
                 abs(firstObd - obd) <= MAX_SPEED_FLUCTUATION_KPH
             if (!speedsStable) {
                 samples.clear()
-                if (timeMatches && obd > 0f) start(point, gpsTime, gps, obd)
+                if (timeMatches && obd > 0f) start(gpsTime, gps, obd)
                 continue
             }
             if (!timeMatches) {
