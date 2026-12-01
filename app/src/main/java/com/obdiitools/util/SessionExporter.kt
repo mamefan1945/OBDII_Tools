@@ -124,7 +124,7 @@ object SessionExporter {
         if (options.includeGps) columns += listOf(
             "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph",
             "gps_timestamp_ms", "obd_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
-            "speed_calibration_sample",
+            "speed_calibration_pair_eligible",
         )
         sb.appendLine(columns.joinToString(","))
 
