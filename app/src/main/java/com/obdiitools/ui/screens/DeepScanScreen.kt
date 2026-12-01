@@ -187,6 +187,10 @@ fun DeepScanScreen(
                     item { NissanMode21DiscoveryCard(scanState.nissanMode21Results, scanState.isProbingNissanMode21) }
                 }
 
+                if (isNissanSentra && (scanState.nissanCvtSpeedResults.isNotEmpty() || scanState.isProbingNissanCvtSpeed)) {
+                    item { NissanCvtSpeedCandidateCard(scanState.nissanCvtSpeedResults, scanState.isProbingNissanCvtSpeed) }
+                }
+
                 item {
                     OutlinedButton(onClick = onNavigateToVehicleDiscovery, modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonCyan)) {
@@ -203,7 +207,7 @@ fun DeepScanScreen(
             }
 
             // Bottom action bar
-            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids) || (scanState.vehicleMake.equals("Nissan", true) && scanState.vehicleModel.orEmpty().contains("Sentra", true) && (scanState.nissanMode21Results.isNotEmpty() || scanState.isProbingNissanMode21))))) {
+            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids) || (scanState.vehicleMake.equals("Nissan", true) && scanState.vehicleModel.orEmpty().contains("Sentra", true) && (scanState.nissanMode21Results.isNotEmpty() || scanState.isProbingNissanMode21 || scanState.nissanCvtSpeedResults.isNotEmpty() || scanState.isProbingNissanCvtSpeed))))) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -324,6 +328,17 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
         lines += "Previously positive identifiers only; request addresses are not assigned ABS/module identities."
         state.nissanMode21Results.forEach { result ->
             lines += "ECU 0x${result.requestAddress} request 21${result.identifier} — ${result.status}"
+            lines += "Adapter response: ${result.rawResponse}"
+        }
+        lines += ""
+    }
+    if (state.nissanCvtSpeedResults.isNotEmpty()) {
+        lines += "NISSAN CVT MODE 22 SPEED CANDIDATES — TCM 0x7E1 → 0x7E9"
+        lines += "Candidate definitions are from Car Scanner's 2019+ Versa N18 CVT profile; they are not confirmed for the 2016 Sentra."
+        lines += "The raw byte is shown as km/h only as a profile candidate; it is not used by live vehicle speed."
+        state.nissanCvtSpeedResults.forEach { result ->
+            lines += "${result.command} — ${result.description}: ${result.status}"
+            result.candidateSpeedKph?.let { lines += "Candidate byte 0: $it km/h" }
             lines += "Adapter response: ${result.rawResponse}"
         }
         lines += ""
@@ -534,6 +549,37 @@ private fun NissanMode21DiscoveryCard(
                 fontSize = 9.sp, color = TextSecondary)
         }
         Text("Addresses remain unidentified. Raw responses only; no ABS or wheel-speed decoding is inferred.",
+            fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
+    }
+}
+
+@Composable
+private fun NissanCvtSpeedCandidateCard(
+    results: List<DeepScanViewModel.NissanCvtSpeedProbeResult>,
+    isProbing: Boolean,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .border(1.dp, NeonCyan.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .background(NeonCyan.copy(alpha = 0.05f)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("NISSAN CVT MODE 22 · SPEED CANDIDATES", fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold, fontSize = 10.sp, color = NeonCyan)
+        if (isProbing) Text("PROBING TCM 0x7E1 → 0x7E9…", fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp, color = NeonCyan)
+        results.forEach { result ->
+            Text("${result.command} · ${result.description}", fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp, color = TextPrimary)
+            Text(result.status, fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
+            result.candidateSpeedKph?.let {
+                Text("Candidate: $it km/h (raw byte 0)", fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp, color = NeonGreen)
+            }
+            Text(result.rawResponse.take(180), fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp, color = TextSecondary)
+        }
+        Text("Car Scanner Versa N18 profile only. Not confirmed on the 2016 Sentra and not used for live speed.",
             fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
     }
 }
