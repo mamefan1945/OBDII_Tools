@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SessionEntity::class, SessionDataPoint::class],
-    version = 15,
+    version = 16,
     exportSchema = true,
 )
 abstract class OBDDatabase : RoomDatabase() {
@@ -56,6 +56,14 @@ abstract class OBDDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterManufacturerData TEXT NOT NULL DEFAULT ''")
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterModel TEXT NOT NULL DEFAULT ''")
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterModelConfidence TEXT NOT NULL DEFAULT 'unknown'")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsSpeedKph REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsTimestampMs INTEGER")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsSpeedAccuracyMps REAL")
             }
         }
 
