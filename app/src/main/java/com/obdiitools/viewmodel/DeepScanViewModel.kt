@@ -16,6 +16,7 @@ import com.obdiitools.obd.ConnectionState
 import com.obdiitools.obd.MazdaCx5Protocol
 import com.obdiitools.obd.MazdaCx5TransmissionData
 import com.obdiitools.obd.NissanCvt7Protocol
+import com.obdiitools.obd.NissanSpeedProtocol
 import com.obdiitools.obd.UdsResponse
 import com.obdiitools.obd.guessModuleName
 import com.obdiitools.obd.parseUdsVin
