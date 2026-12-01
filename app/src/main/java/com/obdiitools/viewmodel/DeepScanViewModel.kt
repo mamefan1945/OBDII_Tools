@@ -50,6 +50,13 @@ class DeepScanViewModel @Inject constructor(
         val responseDataBytes: Int,
     )
 
+    data class NissanProbeResult(
+        val requestAddress: String,
+        val responseAddress: String,
+        val command: String,
+        val rawResponse: String,
+    )
+
     data class EcuResult(
         val address: String,
         val addressHint: String?,
@@ -62,6 +69,7 @@ class DeepScanViewModel @Inject constructor(
         val rawPartNumberResponse: String? = null,
         val validatedMode01Pids: List<SupportedPid> = emptyList(),
         val rawMode01Candidates: List<RawPidCandidate> = emptyList(),
+        val nissanProbeResults: List<NissanProbeResult> = emptyList(),
     ) {
         val totalPids get() = mode01Pids.size + mode09Pids.size
         val validatedCount get() = validatedMode01Pids.size
@@ -198,8 +206,12 @@ class DeepScanViewModel @Inject constructor(
 
                 if (!isActive) return@launch
 
-                // Always probe broadcast address; add specific ECUs that responded
-                val addresses = (listOf("7DF") + foundAddresses).distinct()
+                // Always probe broadcast address; on a VIN-confirmed Nissan also
+                // include Car Scanner's documented ABS request address (740), even
+                // if the generic discovery request did not elicit a response.
+                val isNissan = connectedVehicle?.make.equals("Nissan", ignoreCase = true)
+                val addresses = (listOf("7DF") + foundAddresses +
+                    if (isNissan) listOf("740") else emptyList()).distinct()
 
                 // ── Phase 2: PID bitmask per address ─────────────────────────
                 val results = mutableListOf<EcuResult>()
@@ -307,6 +319,23 @@ class DeepScanViewModel @Inject constructor(
                     }
                     if (!isActive) return@forEachIndexed
 
+                    // Car Scanner's Nissan ECU table supplies explicit request /
+                    // response pairs. Probe only pairs we can verify; do not guess
+                    // a response CAN ID for other discovered addresses (e.g. 71D).
+                    val nissanResponseAddress = if (isNissan) {
+                        NISSAN_RESPONSE_HEADERS[addr.uppercase()]
+                    } else null
+                    val nissanProbeResults = if (nissanResponseAddress != null) {
+                        _scanState.value = _scanState.value.copy(
+                            phase = "Nissan ECU identification — 0x$addr → 0x$nissanResponseAddress",
+                        )
+                        repository.probeNissanEcuIdentification(addr, nissanResponseAddress)
+                            .map { (command, raw) ->
+                                NissanProbeResult(addr, nissanResponseAddress, command, raw)
+                            }
+                    } else emptyList()
+                    if (!isActive) return@forEachIndexed
+
                     results.add(
                         EcuResult(
                             address = addr,
@@ -332,6 +361,7 @@ class DeepScanViewModel @Inject constructor(
                             },
                             validatedMode01Pids = validatedMode01,
                             rawMode01Candidates = rawCandidates,
+                            nissanProbeResults = nissanProbeResults,
                         )
                     )
                     // Emit partial results as we go so the UI updates live
@@ -545,6 +575,16 @@ class DeepScanViewModel @Inject constructor(
 
     companion object {
         private const val MAX_RAW_MODE01_CANDIDATES_PER_ECU = 12
+
+        // Verified request/response pairs copied from Car Scanner's NissanCANECU
+        // table. Keep this intentionally small until additional addresses are
+        // confirmed by the reference table and/or vehicle captures.
+        private val NISSAN_RESPONSE_HEADERS = mapOf(
+            "7E0" to "7E8",
+            "7E1" to "7E9",
+            "740" to "760", // ABS
+            "745" to "765", // BCM
+        )
 
         private fun isPositiveMode01Response(raw: String, pid: String): Boolean {
             val prefix = "41" + pid.takeLast(2)
