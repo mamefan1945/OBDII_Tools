@@ -68,3 +68,17 @@ The CVT7 formatter `ic.f()` reads byte index 22 of the 83-byte `6101` response a
 The CVT7 DTC state machine sends request `19022F` to the TCM at `7E1` and expects positive response `5902`. Its response parser removes the first byte after `5902` (DTC status availability mask), then reads four-byte records: the first two bytes are converted to an SAE DTC code and the following two bytes are skipped as status data. Empty and `FFFF` codes are discarded. CVTz50 uses the same SAE family-bit conversion and has Nissan-specific descriptions for P0615, P0703, P0705, P0710, P0715, P0720, P0725, P0740, P0744, P0745, P0746, P0776, P0778, P0826, P0840, P0841, P0845, P0868, U1000, P1701, P1705, P1722, P1723, P1726, P1740, P1745, P1777, and P1778.
 
 OBDII Tools now implements the read-only `19022F` request after CVT7 identity confirmation, displays the returned CVT codes separately on the CVT Monitor screen, and does not add a TCM clear command. The parser treats `5902` with a status-availability byte and no records as a valid empty result; negative or malformed responses are reported as unreadable rather than as “no codes.”
+
+
+## Car Scanner Nissan CVT speed profile comparison
+
+The Car Scanner APK in the companion `carscanner` repository was decompiled and its LZMA/BSON profile catalogue and four profile shards were decoded. The decoded catalogue contains no 2016 Sentra B17 profile; its only Sentra entry is the older Sentra B16 2.0 profile, which does not define a CVT vehicle-speed PID. Therefore there is no direct Car Scanner B17 speed mapping to copy.
+
+Two nearby Nissan CVT profile families provide useful candidates, but they must not be conflated:
+
+- The Juke F15 1.6 Turbo CVT profile (and older Rogue/Murano/X-Trail profiles) defines `2101`, header `7E1`, `SBI=10`, `TP=1` (ByteSet), `DL=1`, `UN=1` (km/h), multiplier/divider 1, offset 0. Car Scanner strips the `61 01` response marker before applying `SBI`, so this reads raw response byte index 12, not byte 15.
+- The 2019+ Versa N18 CVT profile defines `221101` (CVT VSP sensor), `221102` (CVT estimated VSP), and `221103` (CVT vehicle speed), all on header `7E1`, with `DL=1`, unsigned ByteSet, and raw km/h scaling (×1, ÷1, +0). The expected response address is `7E9`.
+
+The older `2101/SBI=10` mapping is specifically unsafe to transplant to the 2016 Sentra. In the existing stationary Sentra CVT7 fixture, raw byte 12 is `0x8A` (138), while raw byte 15 is `0x00`; using the Juke mapping would therefore report 138 km/h while the car is in Park. This confirms that the Juke/Rogue/Murano profile's byte-12 mapping is not the Sentra CVT7 mapping. The current byte-15 live decoder is left unchanged.
+
+The Versa N18 `221101`–`221103` mappings are a better read-only lead, but that profile is still not a 2016 Sentra profile and the user's prior scans contain no recorded tests of these DIDs. Deep Scan now probes them on the identified Sentra TCM at `7E1` after entering session `10C0`, then sends `1081` to restore the default session. It records the raw `62 11 01`, `62 11 02`, and `62 11 03` responses and shows the profile's one-byte km/h interpretation as a candidate only. These candidate values are not fed into live speed or the dashboard until they are confirmed on the Sentra and compared against GPS/road speed.
