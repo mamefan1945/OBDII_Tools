@@ -32,6 +32,30 @@ class NissanCvt7ProtocolTest {
     }
 
     @Test
+    fun decodesCarScannerVersaN18CvtSpeedCandidatesAsOneByteKph() {
+        listOf("1101", "1102", "1103").forEach { did ->
+            val response = UdsResponse.parse("7E1", did, "62$did" + "58")
+            assertEquals(88, NissanCvt7Protocol.parseCarScannerCvtSpeedCandidate(response))
+        }
+        // Car Scanner's profile declares DL=1, so trailing bytes are ignored.
+        val extraBytes = UdsResponse.parse("7E1", "1103", "6211035801")
+        assertEquals(88, NissanCvt7Protocol.parseCarScannerCvtSpeedCandidate(extraBytes))
+    }
+
+    @Test
+    fun rejectsUnsupportedNegativeAndEmptyCarScannerSpeedCandidates() {
+        assertNull(NissanCvt7Protocol.parseCarScannerCvtSpeedCandidate(
+            UdsResponse.parse("7E1", "1103", "7F2231")
+        ))
+        assertNull(NissanCvt7Protocol.parseCarScannerCvtSpeedCandidate(
+            UdsResponse.parse("7E1", "1103", "621103")
+        ))
+        assertNull(NissanCvt7Protocol.parseCarScannerCvtSpeedCandidate(
+            UdsResponse.parse("7E1", "F190", "62F190313233")
+        ))
+    }
+
+    @Test
     fun decodesVerifiedCvt7FieldsFromCapturedResponse() {
         val live = NissanCvt7Protocol.parseLiveData(capturedResponse())
 
