@@ -119,24 +119,37 @@ class DeepScanViewModel @Inject constructor(
 
     private val capturePreferences = appContext.getSharedPreferences("mazda_diagnostic_captures", Context.MODE_PRIVATE)
 
-    private fun loadSavedMazdaDidResults(): List<MazdaDidResult> = runCatching {
-        val json = JSONArray(capturePreferences.getString("did_results", "[]"))
-        List(json.length()) { index ->
-            val item = json.getJSONObject(index)
-            MazdaDidResult(
-                did = item.getString("did"),
-                description = item.getString("description"),
-                status = item.getString("status"),
-                rawResponse = item.getString("rawResponse"),
-                requestCommand = item.optString("requestCommand", "22" + item.getString("did")),
-                requestAddress = item.optString("requestAddress", MazdaCx5Protocol.TCM_REQUEST_ID),
-                expectedResponseAddress = item.optString("expectedResponseAddress", "7E9"),
-                capturedAtMs = item.optLong("capturedAtMs", 0L),
-            )
-        }
-    }.getOrDefault(emptyList())
+    private fun mazdaDidResultsKey(vin: String?): String? {
+        val normalized = vin.orEmpty().uppercase().filter { it.isLetterOrDigit() }
+        if (normalized.length != 17 || normalized == "00000000000000000") return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(normalized.toByteArray(Charsets.UTF_8))
+        return "did_results_" + digest.joinToString("") { "%02x".format(it) }
+    }
 
-    private fun saveMazdaDidResults(results: List<MazdaDidResult>) {
+    /** Saved raw Mazda captures are isolated by VIN; no cross-vehicle reuse. */
+    private fun loadSavedMazdaDidResults(vin: String?): List<MazdaDidResult> {
+        val key = mazdaDidResultsKey(vin) ?: return emptyList()
+        return runCatching {
+            val json = JSONArray(capturePreferences.getString(key, "[]"))
+            List(json.length()) { index ->
+                val item = json.getJSONObject(index)
+                MazdaDidResult(
+                    did = item.getString("did"),
+                    description = item.getString("description"),
+                    status = item.getString("status"),
+                    rawResponse = item.getString("rawResponse"),
+                    requestCommand = item.optString("requestCommand", "22" + item.getString("did")),
+                    requestAddress = item.optString("requestAddress", MazdaCx5Protocol.TCM_REQUEST_ID),
+                    expectedResponseAddress = item.optString("expectedResponseAddress", "7E9"),
+                    capturedAtMs = item.optLong("capturedAtMs", 0L),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveMazdaDidResults(results: List<MazdaDidResult>, vin: String?) {
+        val key = mazdaDidResultsKey(vin) ?: return
         val json = JSONArray()
         results.forEach { result ->
             json.put(JSONObject().apply {
@@ -150,7 +163,7 @@ class DeepScanViewModel @Inject constructor(
                 put("capturedAtMs", result.capturedAtMs)
             })
         }
-        capturePreferences.edit().putString("did_results", json.toString()).apply()
+        capturePreferences.edit().putString(key, json.toString()).apply()
     }
 
     private val _scanState = MutableStateFlow(ScanState(mazdaDidResults = loadSavedMazdaDidResults()))
@@ -187,7 +200,6 @@ class DeepScanViewModel @Inject constructor(
                     null
                 }
                 repository.pausePolling()
-                val previous = _scanState.value
                 _scanState.value = ScanState(
                     isScanning = true,
                     phase = if (!connectedVehicle?.vin.isNullOrBlank()) "VIN reused — discovering ECUs on CAN bus…" else "Discovering ECUs on CAN bus…",
@@ -196,11 +208,15 @@ class DeepScanViewModel @Inject constructor(
                     vehicleMake = connectedVehicle?.make,
                     vehicleModel = connectedVehicle?.model,
                     vehicleYear = connectedVehicle?.year,
-                    mazdaProbeStatus = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaProbeStatus else null,
-                    mazdaTransmission = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaTransmission else null,
-                    mazdaProbeCapturedAtMs = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaProbeCapturedAtMs else null,
-                    mazdaDidResults = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaDidResults else emptyList(),
-                    mazdaDscDidResults = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaDscDidResults else emptyList(),
+                    // New scans never inherit live values or raw captures from a
+                    // previous connection. Only VIN-keyed saved TCM evidence is restored.
+                    mazdaProbeStatus = null,
+                    mazdaTransmission = null,
+                    mazdaProbeCapturedAtMs = null,
+                    mazdaDidResults = if (connectedVehicle?.make.equals("Mazda", true) &&
+                        connectedVehicle?.model.orEmpty().contains("CX-5", true) &&
+                        connectedVehicle?.year == "2016") loadSavedMazdaDidResults(connectedVehicle.vin) else emptyList(),
+                    mazdaDscDidResults = emptyList(),
                     nissanMode21Results = emptyList(),
                 )
                 try {
@@ -575,7 +591,7 @@ class DeepScanViewModel @Inject constructor(
                                 raw,capturedAt
                             )))
                         }
-                        saveMazdaDidResults(results)
+                        saveMazdaDidResults(results, _scanState.value.vehicleVin)
                         _scanState.value = _scanState.value.copy(
                             mazdaDidProgress = (index + 1) to MazdaCx5Protocol.TCM_DISCOVERY_CANDIDATES.size,
                             mazdaDidResults = results.toList(),
@@ -585,7 +601,7 @@ class DeepScanViewModel @Inject constructor(
                     throw cancelled
                 } catch (error: Exception) {
                     results += MazdaDidResult("----", "Discovery error", error.message ?: "Communication error", "")
-                    saveMazdaDidResults(results)
+                    saveMazdaDidResults(results, _scanState.value.vehicleVin)
                     _scanState.value = _scanState.value.copy(mazdaDidResults = results.toList())
                 } finally {
                     _scanState.value = _scanState.value.copy(
@@ -751,6 +767,8 @@ class DeepScanViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        automaticMazdaJob?.cancel()
+        automaticNissanJob?.cancel()
         scanJob?.cancel()
         super.onCleared()
     }
