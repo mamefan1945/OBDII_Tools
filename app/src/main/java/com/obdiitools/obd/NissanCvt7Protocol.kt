@@ -34,6 +34,8 @@ data class NissanCvt7DeteriorationResult(
 }
 
 data class NissanCvt7LiveData(
+    /** Unidentified byte 6 from the reference CVT7 2101 payload; retained raw, not treated as speed. */
+    val auxiliaryByte6Raw: Int,
     val vehicleSpeedKph: Int,
     val engineRpm: Int,
     val slipRpm: Int,
@@ -278,6 +280,7 @@ object NissanCvt7Protocol {
             else -> 0.0f
         }
         return NissanCvt7LiveData(
+            auxiliaryByte6Raw = bytes[6],
             vehicleSpeedKph = bytes[15],
             engineRpm = engineRpm,
             slipRpm = if (bytes[22] > 127) bytes[22] - 256 else bytes[22],
