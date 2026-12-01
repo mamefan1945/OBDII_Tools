@@ -68,6 +68,7 @@ object SessionBackup {
                         .put("mafGramsPerSec", p.mafGramsPerSec ?: JSONObject.NULL)
                         .put("batteryVoltage", p.batteryVoltage ?: JSONObject.NULL)
                         .put("cvtSpeedKph", p.cvtSpeedKph ?: JSONObject.NULL)
+                        .put("cvtSpeedAuxByte6Raw", p.cvtSpeedAuxByte6Raw ?: JSONObject.NULL)
                         .put("cvtEngineRpm", p.cvtEngineRpm ?: JSONObject.NULL)
                         .put("cvtSlipRpm", p.cvtSlipRpm ?: JSONObject.NULL)
                         .put("cvtTempC", p.cvtTempC ?: JSONObject.NULL)
@@ -157,6 +158,7 @@ object SessionBackup {
                 mafGramsPerSec = o.nullableFloat("mafGramsPerSec"),
                 batteryVoltage = o.nullableFloat("batteryVoltage"),
                 cvtSpeedKph = o.nullableInt("cvtSpeedKph"),
+                cvtSpeedAuxByte6Raw = o.nullableInt("cvtSpeedAuxByte6Raw"),
                 cvtEngineRpm = o.nullableInt("cvtEngineRpm"),
                 cvtSlipRpm = o.nullableInt("cvtSlipRpm"),
                 cvtTempC = o.nullableInt("cvtTempC"),
@@ -213,6 +215,7 @@ object SessionBackup {
                     mafGramsPerSec = cell("maf_g_s")?.toFloatOrNull(),
                     batteryVoltage = cell("battery_v")?.toFloatOrNull(),
                     cvtSpeedKph = cell("cvt_speed_kph")?.toIntOrNull(),
+                    cvtSpeedAuxByte6Raw = cell("cvt_speed_aux_byte6_raw")?.toIntOrNull(),
                     cvtEngineRpm = cell("cvt_engine_rpm")?.toIntOrNull(),
                     cvtSlipRpm = cell("cvt_slip_rpm")?.toIntOrNull(),
                     cvtTempC = cell("cvt_temp_c")?.toIntOrNull(),
