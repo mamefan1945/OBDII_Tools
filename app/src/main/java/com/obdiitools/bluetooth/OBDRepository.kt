@@ -324,7 +324,7 @@ class OBDRepository @Inject constructor(
                 tx.query("ATAL", 300)
                 tx.query("ATCRA 7E8", 300)
                 for (command in listOf("221102", "2212A1")) {
-                    val raw = tx.queryLines(command, 1800).joinToString("\\n")
+                    val raw = tx.queryLines(command, 1800).joinToString("\n")
                         .ifBlank { "NO DATA / no adapter response" }
                     results += command to raw
                 }
