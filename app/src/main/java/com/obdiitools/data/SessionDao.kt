@@ -66,14 +66,15 @@ interface SessionDao {
 
     @Query("""
         UPDATE session_data_points SET
-            rpm = :rpm, speedKph = :speedKph, coolantTempC = :coolantTempC,
+            obdTimestampMs = :obdTimestampMs,
+            rpm = :rpm, speedKph = :speedKph,
             throttlePercent = :throttlePercent, engineLoadPercent = :engineLoadPercent,
             mafGramsPerSec = :mafGramsPerSec, fuelLevelPercent = :fuelLevelPercent, batteryVoltage = :batteryVoltage,
             ambientTempC = :ambientTempC
         WHERE id = :id
     """)
     suspend fun updatePointWithObd(
-        id: Long, rpm: Int?, speedKph: Int?, coolantTempC: Int?,
+        id: Long, obdTimestampMs: Long, rpm: Int?, speedKph: Int?,
         throttlePercent: Float?, engineLoadPercent: Float?, mafGramsPerSec: Float?,
         fuelLevelPercent: Float?, batteryVoltage: Float?, ambientTempC: Int?,
     )
