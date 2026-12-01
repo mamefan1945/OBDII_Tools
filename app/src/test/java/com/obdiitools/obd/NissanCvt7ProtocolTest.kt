@@ -59,6 +59,7 @@ class NissanCvt7ProtocolTest {
     fun decodesVerifiedCvt7FieldsFromCapturedResponse() {
         val live = NissanCvt7Protocol.parseLiveData(capturedResponse())
 
+        assertEquals(0, live?.auxiliaryByte6Raw)
         assertEquals(0, live?.vehicleSpeedKph)
         assertEquals(768, live?.engineRpm)
         assertEquals(42, live?.slipRpm)
