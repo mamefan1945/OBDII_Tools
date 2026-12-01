@@ -21,6 +21,11 @@ data class NissanCvt7PollResult(
     val parseStatus: String,
 )
 
+data class NissanCvt7SpeedDidCandidate(
+    val did: String,
+    val description: String,
+)
+
 data class NissanCvt7DeteriorationResult(
     val rawCounter: Long,
 ) {
@@ -56,6 +61,27 @@ data class NissanCvt7LiveData(
 
 object NissanCvt7Protocol {
     private const val REQUIRED_RESPONSE_BYTES = 83
+
+    /**
+     * Read-only speed candidates transcribed from Car Scanner's 2019+ Nissan
+     * Versa N18 CVT profile. They are TCM Mode 22 DIDs at 7E1 -> 7E9 and each
+     * returns one unsigned km/h byte. This profile is not a 2016 Sentra profile,
+     * so these values are diagnostic candidates only until the Sentra responds.
+     */
+    val CAR_SCANNER_CVT_SPEED_CANDIDATES = listOf(
+        NissanCvt7SpeedDidCandidate("1101", "CVT VSP sensor"),
+        NissanCvt7SpeedDidCandidate("1102", "CVT estimated VSP"),
+        NissanCvt7SpeedDidCandidate("1103", "CVT vehicle speed"),
+    )
+
+    /** Car Scanner's profile uses TP=ByteSet, DL=1, MUL=1, DIV=1, OFS=0. */
+    fun parseCarScannerCvtSpeedCandidate(response: UdsResponse): Int? {
+        if (!response.isSuccess ||
+            response.did.uppercase() !in CAR_SCANNER_CVT_SPEED_CANDIDATES.map { it.did }) {
+            return null
+        }
+        return response.dataBytes.firstOrNull()
+    }
 
     fun isExpectedTcmIdentity(lines: List<String>): Boolean {
         val hex = lines.joinToString("") { it.filterNot(Char::isWhitespace).uppercase() }
