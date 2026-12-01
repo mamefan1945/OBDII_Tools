@@ -307,6 +307,40 @@ class OBDRepository @Inject constructor(
     }
 
     /**
+     * Probes Car Scanner's Nissan engine-ECU speed candidates at 7E0 -> 7E8.
+     * Car Scanner defines 221102 = byte A * 2 and 2212A1 = unsigned AB / 10.
+     * These read-only candidates do not require a session change.
+     */
+    suspend fun probeNissanEngineSpeedDids(): List<Pair<String, String>> {
+        val conn = connection ?: return emptyList()
+        return conn.withTransaction {
+            val tx = this
+            val results = mutableListOf<Pair<String, String>>()
+            try {
+                tx.query("ATSH 7E0", 400)
+                tx.query("ATFCSH 7E0", 300)
+                tx.query("ATFCSD300010", 300)
+                tx.query("ATFCSM1", 300)
+                tx.query("ATAL", 300)
+                tx.query("ATCRA 7E8", 300)
+                for (command in listOf("221102", "2212A1")) {
+                    val raw = tx.queryLines(command, 1800).joinToString("\\n")
+                        .ifBlank { "NO DATA / no adapter response" }
+                    results += command to raw
+                }
+            } finally {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { tx.query("ATCRA", 300) }
+                    runCatching { tx.query("ATFCSM0", 300) }
+                    runCatching { tx.query("ATNL", 300) }
+                    runCatching { tx.query("ATSH 7DF", 300) }
+                }
+            }
+            results
+        }
+    }
+
+    /**
      * Probes Car Scanner's 2019+ Versa N18 CVT speed DIDs on the Sentra's
      * identified CVT7 TCM address. These are read-only Mode 22 requests; the
      * profile uses 10C0 to enter its diagnostic session and 1081 to close it.
