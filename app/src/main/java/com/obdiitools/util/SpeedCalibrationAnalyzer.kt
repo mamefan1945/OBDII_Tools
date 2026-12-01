@@ -37,18 +37,20 @@ object SpeedCalibrationAnalyzer {
         var firstTime = 0L
         var lastGps = 0f
         var firstObd = 0f
+        var lastTime = 0L
 
-        fun start(point: SessionDataPoint, gpsTime: Long, gps: Float, obd: Float) {
+        fun start(gpsTime: Long, gps: Float, obd: Float) {
             firstTime = gpsTime
             lastGps = gps
             firstObd = obd
+            lastTime = gpsTime
             samples = mutableListOf(gps to obd)
         }
 
         for (point in points.sortedBy { it.gpsTimestampMs ?: Long.MAX_VALUE }) {
             val gpsTime = point.gpsTimestampMs ?: continue
             val gps = point.gpsSpeedKph ?: continue
-            val obd = point.speedKph ?: continue
+            val obd = (point.speedKph ?: continue).toFloat()
             val obdTime = point.obdTimestampMs ?: point.timestampMs
 
             if (gps < MINIMUM_GPS_SPEED_KPH) {
@@ -57,7 +59,7 @@ object SpeedCalibrationAnalyzer {
             }
             val timeMatches = abs(gpsTime - obdTime) < MAX_PAIR_TIME_DELTA_MS
             if (samples.isEmpty()) {
-                if (timeMatches && obd > 0f) start(point, gpsTime, gps, obd)
+                if (timeMatches && obd > 0f) start(gpsTime, gps, obd)
                 continue
             }
 
@@ -75,6 +77,7 @@ object SpeedCalibrationAnalyzer {
 
             samples += gps to obd
             lastGps = gps
+            lastTime = gpsTime
             if (gpsTime >= firstTime + TARGET_WINDOW_MS) {
                 val averageGps = samples.sumOf { it.first.toDouble() } / samples.size
                 val averageObd = samples.sumOf { it.second.toDouble() } / samples.size
@@ -89,7 +92,6 @@ object SpeedCalibrationAnalyzer {
             }
         }
         return Result(0, null, null, null, samples.size, if (samples.isEmpty()) null else {
-            val lastTime = points.mapNotNull { it.gpsTimestampMs }.maxOrNull() ?: firstTime
             ((lastTime - firstTime).coerceAtLeast(0L)) / 1000.0
         })
     }
