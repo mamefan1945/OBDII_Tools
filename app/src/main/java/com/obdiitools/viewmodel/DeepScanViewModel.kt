@@ -57,6 +57,13 @@ class DeepScanViewModel @Inject constructor(
         val rawResponse: String,
     )
 
+    data class NissanMode21ProbeResult(
+        val requestAddress: String,
+        val identifier: String,
+        val status: String,
+        val rawResponse: String,
+    )
+
     data class EcuResult(
         val address: String,
         val addressHint: String?,
@@ -106,6 +113,8 @@ class DeepScanViewModel @Inject constructor(
         val isDiscoveringMazdaDscDids: Boolean = false,
         val mazdaDscDidProgress: Pair<Int, Int>? = null,
         val mazdaDscDidResults: List<MazdaDidResult> = emptyList(),
+        val isProbingNissanMode21: Boolean = false,
+        val nissanMode21Results: List<NissanMode21ProbeResult> = emptyList(),
     )
 
     private val capturePreferences = appContext.getSharedPreferences("mazda_diagnostic_captures", Context.MODE_PRIVATE)
@@ -152,6 +161,7 @@ class DeepScanViewModel @Inject constructor(
 
     private var scanJob: Job? = null
     private var automaticMazdaJob: Job? = null
+    private var automaticNissanJob: Job? = null
     private val scanMutex = Mutex()
 
     private val mode01Names: Map<String, String> by lazy {
@@ -161,6 +171,8 @@ class DeepScanViewModel @Inject constructor(
     fun startScan() {
         automaticMazdaJob?.cancel()
         automaticMazdaJob = null
+        automaticNissanJob?.cancel()
+        automaticNissanJob = null
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             scanMutex.withLock {
@@ -188,6 +200,8 @@ class DeepScanViewModel @Inject constructor(
                     mazdaTransmission = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaTransmission else null,
                     mazdaProbeCapturedAtMs = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaProbeCapturedAtMs else null,
                     mazdaDidResults = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaDidResults else emptyList(),
+                    mazdaDscDidResults = if (connectedVehicle?.make.equals("Mazda", true) && connectedVehicle?.model.orEmpty().contains("CX-5", true) && connectedVehicle?.year == "2016") previous.mazdaDscDidResults else emptyList(),
+                    nissanMode21Results = emptyList(),
                 )
                 try {
                     delay(300)
@@ -400,12 +414,15 @@ class DeepScanViewModel @Inject constructor(
                     connectedVehicle?.make.equals("Mazda", ignoreCase = true) &&
                     connectedVehicle?.model.orEmpty().contains("CX-5", ignoreCase = true) &&
                     connectedVehicle?.year == "2016"
+                val isConfirmedNissanSentra =
+                    connectedVehicle?.make.equals("Nissan", ignoreCase = true) &&
+                    connectedVehicle?.model.orEmpty().contains("Sentra", ignoreCase = true)
                 _scanState.value = _scanState.value.copy(
-                    isScanning = isConfirmed2016Cx5,
-                    phase = if (isConfirmed2016Cx5) {
-                        "Standard scan complete — starting compatible 2016 CX-5 TCM diagnostics…"
-                    } else {
-                        "Complete — $total PIDs across ${results.size} address${if (results.size != 1) "es" else ""}"
+                    isScanning = isConfirmed2016Cx5 || isConfirmedNissanSentra,
+                    phase = when {
+                        isConfirmed2016Cx5 -> "Standard scan complete — starting 2016 CX-5 TCM/DSC diagnostics…"
+                        isConfirmedNissanSentra -> "Standard scan complete — checking known Nissan Mode 21 responses…"
+                        else -> "Complete — $total PIDs across ${results.size} address${if (results.size != 1) "es" else ""}"
                     },
                     progress = null,
                 )
@@ -429,6 +446,19 @@ class DeepScanViewModel @Inject constructor(
                             phase = "Complete — standard diagnostics, TCM and DSC checks finished",
                         )
                         automaticMazdaJob = null
+                    }
+                } else if (isConfirmedNissanSentra) {
+                    automaticNissanJob = viewModelScope.launch {
+                        delay(350)
+                        discoverNissanKnownMode21Responses()
+                        while (scanJob?.isActive == true) delay(100)
+                        if (!isActive) return@launch
+                        _scanState.value = _scanState.value.copy(
+                            isScanning = false,
+                            progress = null,
+                            phase = "Complete — standard diagnostics and bounded Nissan Mode 21 raw checks finished",
+                        )
+                        automaticNissanJob = null
                     }
                 }
                 } catch (cancelled: CancellationException) {
@@ -649,12 +679,72 @@ class DeepScanViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Rechecks only Nissan Mode 21 identifiers with prior positive captures:
+     * 0x745/21 02 and 0x74D/21 00, 40, 41, 4C. These addresses are deliberately
+     * left unidentified; this is raw evidence collection, not an ABS decoder.
+     */
+    fun discoverNissanKnownMode21Responses() {
+        if (scanJob?.isActive == true) return
+        scanJob = viewModelScope.launch {
+            scanMutex.withLock {
+                repository.pausePolling()
+                val requests = listOf(
+                    "745" to "02",
+                    "74D" to "00",
+                    "74D" to "40",
+                    "74D" to "41",
+                    "74D" to "4C",
+                )
+                val results = mutableListOf<NissanMode21ProbeResult>()
+                _scanState.value = _scanState.value.copy(
+                    isProbingNissanMode21 = true,
+                    nissanMode21Results = emptyList(),
+                )
+                try {
+                    requests.forEachIndexed { index, (address, identifier) ->
+                        if (!isActive) throw CancellationException("Nissan Mode 21 probe cancelled")
+                        _scanState.value = _scanState.value.copy(
+                            phase = "Nissan Mode 21 raw probe — 0x$address / 0x$identifier (${index + 1}/${requests.size})"
+                        )
+                        val raw = try {
+                            repository.readNissanLocalIdentifier(address, identifier)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            "ERROR: ${error.message ?: "communication error"}"
+                        }
+                        val compact = raw.filter { it in "0123456789ABCDEFabcdef" }.uppercase()
+                        val status = when {
+                            raw.startsWith("ERROR:", true) -> "ADAPTER ERROR"
+                            compact.contains("61$identifier") -> "POSITIVE RESPONSE — raw only"
+                            Regex("7F21[0-9A-F]{2}").containsMatchIn(compact) ->
+                                "NEGATIVE RESPONSE — ${Regex("7F21([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown NRC"}"
+                            raw.isBlank() || raw.contains("NO DATA", true) -> "NO RESPONSE"
+                            else -> "UNCLASSIFIED RESPONSE"
+                        }
+                        results += NissanMode21ProbeResult(address, identifier, status, raw.ifBlank { "(no response)" })
+                        _scanState.value = _scanState.value.copy(nissanMode21Results = results.toList())
+                        delay(80)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } finally {
+                    _scanState.value = _scanState.value.copy(isProbingNissanMode21 = false)
+                    repository.resumePolling()
+                }
+            }
+        }
+    }
+
     fun cancelScan() {
         automaticMazdaJob?.cancel()
         automaticMazdaJob = null
+        automaticNissanJob?.cancel()
+        automaticNissanJob = null
         scanJob?.cancel()
         _scanState.value = _scanState.value.copy(
-            isScanning = false, isProbingMazda = false, isDiscoveringMazdaDids = false,
+            isScanning = false, isProbingNissanMode21 = false, isProbingMazda = false,
             isDiscoveringMazdaDscDids = false, progress = null, mazdaDidProgress = null,
             mazdaDscDidProgress = null, phase = "Cancelled"
         )

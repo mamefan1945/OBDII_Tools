@@ -181,6 +181,12 @@ fun DeepScanScreen(
                     item { MazdaDscDidDiscoveryCard(scanState.mazdaDscDidResults, scanState.mazdaDscDidProgress) }
                 }
 
+                val isNissanSentra = scanState.vehicleMake.equals("Nissan", true) &&
+                    scanState.vehicleModel.orEmpty().contains("Sentra", true)
+                if (isNissanSentra && (scanState.nissanMode21Results.isNotEmpty() || scanState.isProbingNissanMode21)) {
+                    item { NissanMode21DiscoveryCard(scanState.nissanMode21Results, scanState.isProbingNissanMode21) }
+                }
+
                 item {
                     OutlinedButton(onClick = onNavigateToVehicleDiscovery, modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonCyan)) {
@@ -197,7 +203,7 @@ fun DeepScanScreen(
             }
 
             // Bottom action bar
-            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids)))) {
+            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids) || (scanState.vehicleMake.equals("Nissan", true) && scanState.vehicleModel.orEmpty().contains("Sentra", true) && (scanState.nissanMode21Results.isNotEmpty() || scanState.isProbingNissanMode21))))) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -309,6 +315,15 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
             lines += "Request: 0x${result.requestAddress} ${result.requestCommand}"
             lines += "Expected response address: 0x${result.expectedResponseAddress}"
             lines += "Status: ${result.status}"
+            lines += "Adapter response: ${result.rawResponse}"
+        }
+        lines += ""
+    }
+    if (state.nissanMode21Results.isNotEmpty()) {
+        lines += "NISSAN SENTRA MODE 21 — BOUNDED RAW RECHECK"
+        lines += "Previously positive identifiers only; request addresses are not assigned ABS/module identities."
+        state.nissanMode21Results.forEach { result ->
+            lines += "ECU 0x${result.requestAddress} request 21${result.identifier} — ${result.status}"
             lines += "Adapter response: ${result.rawResponse}"
         }
         lines += ""
@@ -493,6 +508,32 @@ private fun MazdaDscDidDiscoveryCard(
                 color = TextSecondary)
         }
         Text("Raw-only candidates. Decoder scaling will not be enabled until verified on the vehicle.",
+            fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
+    }
+}
+
+@Composable
+private fun NissanMode21DiscoveryCard(
+    results: List<DeepScanViewModel.NissanMode21ProbeResult>,
+    isProbing: Boolean,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .border(1.dp, NeonOrange.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .background(NeonOrange.copy(alpha = 0.05f)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("NISSAN MODE 21 · PRIOR POSITIVE IDS", fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold, fontSize = 10.sp, color = NeonOrange)
+        if (isProbing) Text("RECHECKING KNOWN RESPONSES…", fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp, color = NeonCyan)
+        results.forEach { result ->
+            Text("0x${result.requestAddress} · 21${result.identifier} · ${result.status}",
+                fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextPrimary)
+            Text(result.rawResponse.take(180), fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp, color = TextSecondary)
+        }
+        Text("Addresses remain unidentified. Raw responses only; no ABS or wheel-speed decoding is inferred.",
             fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
     }
 }
