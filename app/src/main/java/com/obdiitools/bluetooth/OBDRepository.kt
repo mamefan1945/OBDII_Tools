@@ -289,11 +289,16 @@ class OBDRepository @Inject constructor(
                 // Close the temporary Nissan diagnostic session before restoring
                 // the app's functional request header and automatic flow control.
                 if (sessionAttempted) {
-                    runCatching { tx.queryLines("1081", 1200).joinToString(" | ") }
+                    val closeRaw = runCatching {
+                        tx.queryLines("1081", 1200).joinToString(" | ")
+                            .ifBlank { "NO DATA / no adapter response" }
+                    }.getOrDefault("ERROR: failed to send session-close command")
+                    results += "1081" to closeRaw
                 }
                 withContext(NonCancellable + Dispatchers.IO) {
                     runCatching { tx.query("ATCRA", 300) }
                     runCatching { tx.query("ATFCSM0", 300) }
+                    runCatching { tx.query("ATNL", 300) }
                     runCatching { tx.query("ATSH 7DF", 300) }
                 }
             }
