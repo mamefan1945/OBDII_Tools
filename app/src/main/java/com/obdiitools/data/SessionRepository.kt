@@ -266,6 +266,7 @@ class SessionRepository @Inject constructor(
             dao.updatePointWithCvt(
                 id = nearbyObdPoint.id,
                 cvtSpeedKph = data.speedKph.value,
+                cvtSpeedAuxByte6Raw = data.tcmByte6Raw.value,
                 cvtEngineRpm = data.engineRpm.value,
                 cvtSlipRpm = data.slipRpm.value,
                 cvtTempC = data.cvtTempC.value,
@@ -280,6 +281,7 @@ class SessionRepository @Inject constructor(
                     sessionId = sessionId,
                     timestampMs = now,
                     cvtSpeedKph = data.speedKph.value,
+                    cvtSpeedAuxByte6Raw = data.tcmByte6Raw.value,
                     cvtEngineRpm = data.engineRpm.value,
                     cvtSlipRpm = data.slipRpm.value,
                     cvtTempC = data.cvtTempC.value,
