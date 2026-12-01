@@ -26,8 +26,9 @@ object SpeedCalibrationAnalyzer {
         val gpsTime = point.gpsTimestampMs ?: return false
         val gpsSpeed = point.gpsSpeedKph ?: return false
         val obdSpeed = point.speedKph ?: return false
+        val obdTime = point.obdTimestampMs ?: point.timestampMs
         return gpsSpeed >= MINIMUM_GPS_SPEED_KPH &&
-            abs(gpsTime - point.timestampMs) < MAX_PAIR_TIME_DELTA_MS &&
+            abs(gpsTime - obdTime) < MAX_PAIR_TIME_DELTA_MS &&
             obdSpeed > 0
     }
 
@@ -48,12 +49,13 @@ object SpeedCalibrationAnalyzer {
             val gpsTime = point.gpsTimestampMs ?: continue
             val gps = point.gpsSpeedKph ?: continue
             val obd = point.speedKph ?: continue
+            val obdTime = point.obdTimestampMs ?: point.timestampMs
 
             if (gps < MINIMUM_GPS_SPEED_KPH) {
                 samples.clear()
                 continue
             }
-            val timeMatches = abs(gpsTime - point.timestampMs) < MAX_PAIR_TIME_DELTA_MS
+            val timeMatches = abs(gpsTime - obdTime) < MAX_PAIR_TIME_DELTA_MS
             if (samples.isEmpty()) {
                 if (timeMatches && obd > 0f) start(point, gpsTime, gps, obd)
                 continue
