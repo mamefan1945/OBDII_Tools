@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import com.obdiitools.data.SessionDataPoint
 import com.obdiitools.data.SessionEntity
-import com.obdiitools.util.SpeedCalibrationAnalyzer
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -89,11 +88,11 @@ object SessionExporter {
             sb.appendLine("# Speed calibration target duration,10 sec")
             sb.appendLine("# Speed calibration qualifying windows,${calibration.completedWindows}")
             calibration.factor?.let { factor ->
-                sb.appendLine("# Proposed speed correction factor,${\"%.6f\".format(Locale.US, factor)}")
-                sb.appendLine("# Calibration GPS average,${\"%.2f\".format(Locale.US, calibration.averageGpsKph)} km/h")
-                sb.appendLine("# Calibration OBD average,${\"%.2f\".format(Locale.US, calibration.averageObdKph)} km/h")
+                sb.appendLine("# Proposed speed correction factor,${"%.6f\".format(Locale.US, factor)}")
+                sb.appendLine("# Calibration GPS average,${"%.2f\".format(Locale.US, calibration.averageGpsKph)} km/h")
+                sb.appendLine("# Calibration OBD average,${"%.2f\".format(Locale.US, calibration.averageObdKph)} km/h")
                 sb.appendLine("# Calibration samples,${calibration.sampleCount}")
-                sb.appendLine("# Calibration duration,${\"%.2f\".format(Locale.US, calibration.durationSeconds)} sec")
+                sb.appendLine("# Calibration duration,${"%.2f\".format(Locale.US, calibration.durationSeconds)} sec")
             } ?: sb.appendLine("# Proposed speed correction factor,not available — no complete stable 10-second window")
             sb.appendLine("# Calibration is diagnostic only; live vehicle speed is not modified.")
         }
