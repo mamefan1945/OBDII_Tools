@@ -61,6 +61,7 @@ abstract class OBDDatabase : RoomDatabase() {
 
         val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN obdTimestampMs INTEGER")
                 database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsSpeedKph REAL")
                 database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsTimestampMs INTEGER")
                 database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsSpeedAccuracyMps REAL")
