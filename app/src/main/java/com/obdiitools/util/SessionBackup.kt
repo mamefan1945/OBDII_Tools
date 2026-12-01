@@ -204,6 +204,7 @@ object SessionBackup {
                 importedPoints += SessionDataPoint(
                     sessionId = sessionId,
                     timestampMs = ts,
+                    obdTimestampMs = cell("obd_timestamp_ms")?.toLongOrNull(),
                     rpm = cell("rpm")?.toIntOrNull(),
                     speedKph = cell("speed_kph")?.toIntOrNull(),
                     coolantTempC = cell("coolant_c")?.toIntOrNull(),
@@ -228,6 +229,9 @@ object SessionBackup {
                     latitude = cell("latitude")?.toDoubleOrNull(),
                     longitude = cell("longitude")?.toDoubleOrNull(),
                     accuracy = cell("gps_accuracy_m")?.toFloatOrNull(),
+                    gpsSpeedKph = cell("gps_speed_kph")?.toFloatOrNull(),
+                    gpsTimestampMs = cell("gps_timestamp_ms")?.toLongOrNull(),
+                    gpsSpeedAccuracyMps = cell("gps_speed_accuracy_mps")?.toFloatOrNull(),
                 )
             }
         }
