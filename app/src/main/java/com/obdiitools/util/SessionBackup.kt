@@ -58,6 +58,7 @@ object SessionBackup {
             sessionArray.put(item)
             pointsBySession[s.id].orEmpty().forEach { p ->
                 val point = JSONObject().put("sessionId", s.id).put("timestampMs", p.timestampMs)
+                    .put("obdTimestampMs", p.obdTimestampMs ?: JSONObject.NULL)
                 if (options.includeTelemetry) {
                     point.put("rpm", p.rpm ?: JSONObject.NULL)
                         .put("speedKph", p.speedKph ?: JSONObject.NULL)
@@ -148,6 +149,7 @@ object SessionBackup {
             val sessionId = o.getLong("sessionId")
             points.getOrPut(sessionId) { mutableListOf() } += SessionDataPoint(
                 sessionId = sessionId, timestampMs = o.getLong("timestampMs"),
+                obdTimestampMs = o.nullableLong("obdTimestampMs"),
                 rpm = o.nullableInt("rpm"), speedKph = o.nullableInt("speedKph"),
                 coolantTempC = o.nullableInt("coolantTempC"),
                 throttlePercent = o.nullableFloat("throttlePercent"),
