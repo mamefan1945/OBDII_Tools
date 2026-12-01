@@ -187,6 +187,9 @@ fun DeepScanScreen(
                     item { NissanMode21DiscoveryCard(scanState.nissanMode21Results, scanState.isProbingNissanMode21) }
                 }
 
+                if (isNissanSentra && (scanState.nissanEngineSpeedResults.isNotEmpty() || scanState.isProbingNissanEngineSpeed)) {
+                    item { NissanEngineSpeedCandidateCard(scanState.nissanEngineSpeedResults, scanState.isProbingNissanEngineSpeed) }
+                }
                 if (isNissanSentra && (scanState.nissanCvtSpeedResults.isNotEmpty() || scanState.isProbingNissanCvtSpeed)) {
                     item { NissanCvtSpeedCandidateCard(scanState.nissanCvtSpeedResults, scanState.isProbingNissanCvtSpeed) }
                 }
@@ -207,7 +210,7 @@ fun DeepScanScreen(
             }
 
             // Bottom action bar
-            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids) || (scanState.vehicleMake.equals("Nissan", true) && scanState.vehicleModel.orEmpty().contains("Sentra", true) && (scanState.nissanMode21Results.isNotEmpty() || scanState.isProbingNissanMode21 || scanState.nissanCvtSpeedResults.isNotEmpty() || scanState.isProbingNissanCvtSpeed))))) {
+            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids) || (scanState.vehicleMake.equals("Nissan", true) && scanState.vehicleModel.orEmpty().contains("Sentra", true) && (scanState.nissanMode21Results.isNotEmpty() || scanState.isProbingNissanMode21 || scanState.nissanCvtSpeedResults.isNotEmpty() || scanState.isProbingNissanCvtSpeed || scanState.nissanEngineSpeedResults.isNotEmpty() || scanState.isProbingNissanEngineSpeed))))) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -329,6 +332,16 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
         state.nissanMode21Results.forEach { result ->
             lines += "ECU 0x${result.requestAddress} request 21${result.identifier} — ${result.status}"
             lines += "Adapter response: ${result.rawResponse}"
+        }
+        lines += ""
+    }
+    if (state.nissanEngineSpeedResults.isNotEmpty()) {
+        lines += "NISSAN ENGINE ECU MODE 22 SPEED CANDIDATES — 0x7E0 → 0x7E8"
+        lines += "Car Scanner Nissan custom PID definitions: 221102 = byte A × 2 km/h; 2212A1 = unsigned AB ÷ 10 km/h. Not yet confirmed on this 2016 Sentra."
+        state.nissanEngineSpeedResults.forEach { result ->
+            lines += result.command + " — " + result.description + ": " + result.status
+            result.candidateSpeedKph?.let { lines += "Candidate: " + it + " km/h" }
+            lines += "Adapter response: " + result.rawResponse
         }
         lines += ""
     }
@@ -549,6 +562,37 @@ private fun NissanMode21DiscoveryCard(
                 fontSize = 9.sp, color = TextSecondary)
         }
         Text("Addresses remain unidentified. Raw responses only; no ABS or wheel-speed decoding is inferred.",
+            fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
+    }
+}
+
+@Composable
+private fun NissanEngineSpeedCandidateCard(
+    results: List<DeepScanViewModel.NissanEngineSpeedProbeResult>,
+    isProbing: Boolean,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .border(1.dp, NeonGreen.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .background(NeonGreen.copy(alpha = 0.05f)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("NISSAN ENGINE ECU · SPEED CANDIDATES", fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold, fontSize = 10.sp, color = NeonGreen)
+        if (isProbing) Text("PROBING ENGINE ECU 0x7E0 → 0x7E8…", fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp, color = NeonGreen)
+        results.forEach { result ->
+            Text(result.command + " · " + result.description, fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp, color = TextPrimary)
+            Text(result.status, fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
+            result.candidateSpeedKph?.let {
+                Text("Candidate: " + it + " km/h", fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp, color = NeonGreen)
+            }
+            Text(result.rawResponse.take(180), fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp, color = TextSecondary)
+        }
+        Text("Car Scanner Nissan custom PID mappings. Not confirmed on the 2016 Sentra and not used for live speed.",
             fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
     }
 }
