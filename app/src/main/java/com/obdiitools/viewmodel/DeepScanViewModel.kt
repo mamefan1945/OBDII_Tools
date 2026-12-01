@@ -166,7 +166,7 @@ class DeepScanViewModel @Inject constructor(
         capturePreferences.edit().putString(key, json.toString()).apply()
     }
 
-    private val _scanState = MutableStateFlow(ScanState(mazdaDidResults = loadSavedMazdaDidResults()))
+    private val _scanState = MutableStateFlow(ScanState())
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
     val connectionState: StateFlow<ConnectionState> = repository.connectionState
@@ -215,7 +215,7 @@ class DeepScanViewModel @Inject constructor(
                     mazdaProbeCapturedAtMs = null,
                     mazdaDidResults = if (connectedVehicle?.make.equals("Mazda", true) &&
                         connectedVehicle?.model.orEmpty().contains("CX-5", true) &&
-                        connectedVehicle?.year == "2016") loadSavedMazdaDidResults(connectedVehicle.vin) else emptyList(),
+                        connectedVehicle?.year == "2016") loadSavedMazdaDidResults(connectedVehicle?.vin) else emptyList(),
                     mazdaDscDidResults = emptyList(),
                     nissanMode21Results = emptyList(),
                 )
