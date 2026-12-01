@@ -85,6 +85,9 @@ object SessionBackup {
                     point.put("latitude", p.latitude ?: JSONObject.NULL)
                         .put("longitude", p.longitude ?: JSONObject.NULL)
                         .put("accuracy", p.accuracy ?: JSONObject.NULL)
+                        .put("gpsSpeedKph", p.gpsSpeedKph ?: JSONObject.NULL)
+                        .put("gpsTimestampMs", p.gpsTimestampMs ?: JSONObject.NULL)
+                        .put("gpsSpeedAccuracyMps", p.gpsSpeedAccuracyMps ?: JSONObject.NULL)
                 }
                 if (options.includeTelemetry || options.includeGps) pointArray.put(point)
             }
@@ -167,6 +170,9 @@ object SessionBackup {
                 mazdaRearRightWheelSpeedKph = o.nullableInt("mazdaRearRightWheelSpeedKph"),
                 latitude = o.nullableDouble("latitude"), longitude = o.nullableDouble("longitude"),
                 accuracy = o.nullableFloat("accuracy"),
+                gpsSpeedKph = o.nullableFloat("gpsSpeedKph"),
+                gpsTimestampMs = o.nullableLong("gpsTimestampMs"),
+                gpsSpeedAccuracyMps = o.nullableFloat("gpsSpeedAccuracyMps"),
             )
         }
         return ImportedSessionBackup(sessions, points)
