@@ -251,6 +251,57 @@ class OBDRepository @Inject constructor(
         connection?.queryUds(ecuAddress, did) ?: ""
 
     /**
+     * Runs Car Scanner's Nissan ECU identification sequence using physical
+     * 11-bit addressing and response filtering. 10C0 opens Nissan's diagnostic
+     * session; 1081 is sent in finally to return the ECU to its default session.
+     * No coding, security access, actuator, reset, or clear commands are used.
+     */
+    suspend fun probeNissanEcuIdentification(
+        requestAddress: String,
+        responseAddress: String,
+    ): List<Pair<String, String>> {
+        val conn = connection ?: return emptyList()
+        val request = requestAddress.uppercase()
+        val response = responseAddress.uppercase()
+        if (!request.matches(Regex("^[0-9A-F]{3}$")) ||
+            !response.matches(Regex("^[0-9A-F]{3}$"))) return emptyList()
+
+        val commands = listOf("10C0", "2183", "22F150", "22F18A", "22F18B")
+        return conn.withTransaction {
+            val tx = this
+            val results = mutableListOf<Pair<String, String>>()
+            var sessionAttempted = false
+            try {
+                tx.query("ATSH $request", 400)
+                tx.query("ATFCSH $request", 300)
+                tx.query("ATFCSD300010", 300)
+                tx.query("ATFCSM1", 300)
+                tx.query("ATAL", 300)
+                tx.query("ATCRA $response", 300)
+                for (command in commands) {
+                    if (command == "10C0") sessionAttempted = true
+                    val raw = tx.queryLines(command, 1800)
+                        .joinToString(" | ")
+                        .ifBlank { "NO DATA / no adapter response" }
+                    results += command to raw
+                }
+            } finally {
+                // Close the temporary Nissan diagnostic session before restoring
+                // the app's functional request header and automatic flow control.
+                if (sessionAttempted) {
+                    runCatching { tx.queryLines("1081", 1200).joinToString(" | ") }
+                }
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { tx.query("ATCRA", 300) }
+                    runCatching { tx.query("ATFCSM0", 300) }
+                    runCatching { tx.query("ATSH 7DF", 300) }
+                }
+            }
+            results
+        }
+    }
+
+    /**
      * Sends an overridden UDS header and request as one serialized operation,
      * restoring the normal functional-request header even if the request fails.
      */
