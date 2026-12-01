@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import com.obdiitools.data.SessionDataPoint
 import com.obdiitools.data.SessionEntity
+import com.obdiitools.util.SpeedCalibrationAnalyzer
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -77,6 +78,25 @@ object SessionExporter {
             session.maxSpeedKph?.let { sb.appendLine("# Max Speed,$it kph") }
             session.maxCoolantTempC?.let { sb.appendLine("# Max Coolant,$it C") }
         }
+        val calibration = if (options.includeGps && options.includeObdTelemetry) {
+            SpeedCalibrationAnalyzer.analyze(points)
+        } else null
+        if (calibration != null) {
+            sb.appendLine("# Speed calibration method,Car Scanner V2-compatible diagnostic capture")
+            sb.appendLine("# Speed calibration minimum GPS speed,80 km/h")
+            sb.appendLine("# Speed calibration max GPS/OBD timestamp difference,<300 ms")
+            sb.appendLine("# Speed calibration stability,successive GPS within 1 km/h and OBD within 1 km/h of first OBD sample")
+            sb.appendLine("# Speed calibration target duration,10 sec")
+            sb.appendLine("# Speed calibration qualifying windows,${calibration.completedWindows}")
+            calibration.factor?.let { factor ->
+                sb.appendLine("# Proposed speed correction factor,${\"%.6f\".format(Locale.US, factor)}")
+                sb.appendLine("# Calibration GPS average,${\"%.2f\".format(Locale.US, calibration.averageGpsKph)} km/h")
+                sb.appendLine("# Calibration OBD average,${\"%.2f\".format(Locale.US, calibration.averageObdKph)} km/h")
+                sb.appendLine("# Calibration samples,${calibration.sampleCount}")
+                sb.appendLine("# Calibration duration,${\"%.2f\".format(Locale.US, calibration.durationSeconds)} sec")
+            } ?: sb.appendLine("# Proposed speed correction factor,not available — no complete stable 10-second window")
+            sb.appendLine("# Calibration is diagnostic only; live vehicle speed is not modified.")
+        }
         if (options.includeCvtTelemetry) {
             sb.appendLine("# CVT slip endpoint candidates,${endpointSamples.size} of ${slips.size} samples (${"%.1f".format(Locale.US, endpointPercent)}%)")
             sb.appendLine("# Longest endpoint run,${"%.1f".format(Locale.US, longestEndpointRunMs / 1000.0)} sec")
@@ -101,7 +121,11 @@ object SessionExporter {
             "mazda_rear_left_wheel_speed_kph", "mazda_rear_right_wheel_speed_kph",
         )
         columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
-        if (options.includeGps) columns += listOf("latitude", "longitude", "gps_accuracy_m")
+        if (options.includeGps) columns += listOf(
+            "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph",
+            "gps_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
+            "speed_calibration_sample",
+        )
         sb.appendLine(columns.joinToString(","))
 
         for (pt in points.sortedBy { it.timestampMs }) {
@@ -147,6 +171,11 @@ object SessionExporter {
                 pt.latitude?.let { "%.7f".format(Locale.US, it) }.orEmpty(),
                 pt.longitude?.let { "%.7f".format(Locale.US, it) }.orEmpty(),
                 pt.accuracy?.let { "%.1f".format(Locale.US, it) }.orEmpty(),
+                pt.gpsSpeedKph?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.gpsTimestampMs?.toString().orEmpty(),
+                pt.gpsSpeedAccuracyMps?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                if (pt.gpsTimestampMs != null) (pt.gpsTimestampMs - pt.timestampMs).toString() else "",
+                SpeedCalibrationAnalyzer.isEligiblePair(pt).toString(),
             )
             sb.appendLine(row.joinToString(","))
         }
