@@ -471,6 +471,16 @@ class OBDRepository @Inject constructor(
                     onProgress("Identifying transmission controller at $address…")
                     query("ATSH $address", 400)
 
+                    // Read the standardized Nissan spare-part-number DID before
+                    // entering the enhanced session. A matching 31036-4AT0C is
+                    // strong CVT7 identity evidence; retain raw identity either way.
+                    val identityReply = queryLines("22F187", 1800)
+                    val identityConfirmed = com.obdiitools.obd.NissanCvt7Protocol
+                        .isExpectedTcmIdentity(identityReply)
+                    trace.add("$address 22F187: ${summarizeDiagnosticResponse(identityReply)}" +
+                        if (identityConfirmed) " [31036-4AT0C confirmed]" else " [part number not confirmed]")
+                    onProgress(trace.takeLast(3).joinToString("\n"))
+
                     val session = queryLines("10C0", 1500)
                     trace.add("$address 10C0: ${summarizeDiagnosticResponse(session)}")
                     onProgress(trace.takeLast(3).joinToString("\n"))
@@ -493,7 +503,13 @@ class OBDRepository @Inject constructor(
                     if (tcmResponded) {
                         val sample = com.obdiitools.obd.NissanCvt7Protocol.parseLiveData(liveReply)
                         onProgress("Nissan CVT7 controller confirmed at $address; live response captured.")
-                        return@withTransaction com.obdiitools.obd.NissanCvt7DiscoveryResult(address, sample)
+                        return@withTransaction com.obdiitools.obd.NissanCvt7DiscoveryResult(
+                            ecuAddress = address,
+                            liveData = sample,
+                            identityRawResponse = identityReply.joinToString(" | "),
+                            liveRawResponse = liveReply.joinToString(" | "),
+                            partNumberConfirmed = identityConfirmed,
+                        )
                     }
 
                     trace.add("$address: required positive TCM responses not received")
@@ -1915,7 +1931,10 @@ class OBDRepository @Inject constructor(
 
         // Candidate 11-bit Nissan enhanced-diagnostic addresses. Accept only
         // a valid CVT7 0x21/0x01 data block, not merely an ECU response.
-        private val NISSAN_CVT7_ECU_CANDIDATES = listOf("7E1")
+        // Candidate physical addresses retained from prior Sentra/CVT7 discovery
+        // work. A candidate is accepted only after a complete 0x21/0x01 CVT7
+        // payload parses; address response alone never establishes TCM identity.
+        private val NISSAN_CVT7_ECU_CANDIDATES = listOf("7E1", "752", "745", "748")
         private const val ALERT_CHANNEL_ID = "obd_alerts"
         private const val NO_RESPONSE_TIMEOUT_MS = 10_000L
     }

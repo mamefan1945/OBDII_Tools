@@ -61,6 +61,19 @@ class NissanCvt7ProtocolTest {
     }
 
     @Test
+    fun confirmsOnlyTheKnownSentraCvt7PartNumber() {
+        assertEquals(true, NissanCvt7Protocol.isExpectedTcmIdentity(
+            listOf("62F18733313033362D3441543043")
+        ))
+        assertEquals(false, NissanCvt7Protocol.isExpectedTcmIdentity(
+            listOf("62F18733313033362D3441543044")
+        ))
+        assertEquals(false, NissanCvt7Protocol.isExpectedTcmIdentity(
+            listOf("7F2231")
+        ))
+    }
+
+    @Test
     fun decodesLowRangeFromObservedCvt7SelectorBit() {
         fun selectorFor(rawSelector: String): String? {
             val payload = capturedResponse().drop(1)

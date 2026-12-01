@@ -57,6 +57,18 @@ class MazdaCx5ProtocolTest {
     }
 
     @Test
+    fun exposesOnlyBoundedAdditionalDscCandidatesAndCatalogueModuleHints() {
+        assertEquals(listOf("2B00", "2B0C", "2B0D", "2B11"),
+            MazdaCx5Protocol.DSC_DISCOVERY_CANDIDATES.map { it.did })
+        assertEquals(false, MazdaCx5Protocol.DSC_DISCOVERY_CANDIDATES.any { it.vehicleVerified })
+        assertEquals("Mazda catalogue hint: Steering/EPS (identity unverified)",
+            MazdaCx5Protocol.catalogueModuleHint("730"))
+        assertEquals("Mazda catalogue hint: 4WD/AWD (identity unverified)",
+            MazdaCx5Protocol.catalogueModuleHint("761"))
+        assertNull(MazdaCx5Protocol.catalogueModuleHint("74D"))
+    }
+
+    @Test
     fun decodesSignedSixteenthDegreeTemperature() {
         assertEquals(20.9375, MazdaCx5Protocol.parseTransmissionTemperatureC(response("1E1C", "014F"))!!, 0.00001)
         assertEquals(-1.0, MazdaCx5Protocol.parseTransmissionTemperatureC(response("1E1C", "FFF0"))!!, 0.00001)

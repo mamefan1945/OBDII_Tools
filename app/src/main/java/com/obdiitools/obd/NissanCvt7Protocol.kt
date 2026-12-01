@@ -10,6 +10,9 @@ package com.obdiitools.obd
 data class NissanCvt7DiscoveryResult(
     val ecuAddress: String,
     val liveData: NissanCvt7LiveData?,
+    val identityRawResponse: String = "",
+    val liveRawResponse: String = "",
+    val partNumberConfirmed: Boolean = false,
 )
 
 data class NissanCvt7PollResult(

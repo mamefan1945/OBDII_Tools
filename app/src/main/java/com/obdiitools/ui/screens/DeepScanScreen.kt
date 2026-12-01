@@ -177,6 +177,10 @@ fun DeepScanScreen(
                     item { MazdaDidDiscoveryCard(scanState.mazdaDidResults, scanState.mazdaDidProgress) }
                 }
 
+                if (isMazdaVehicle && (scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids)) {
+                    item { MazdaDscDidDiscoveryCard(scanState.mazdaDscDidResults, scanState.mazdaDscDidProgress) }
+                }
+
                 item {
                     OutlinedButton(onClick = onNavigateToVehicleDiscovery, modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonCyan)) {
@@ -193,7 +197,7 @@ fun DeepScanScreen(
             }
 
             // Bottom action bar
-            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids)))) {
+            if (isConnected && (scanState.isScanning || scanState.results.isNotEmpty() || (isMazdaVehicle && (scanState.mazdaProbeStatus != null || scanState.mazdaDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDids || scanState.mazdaDscDidResults.isNotEmpty() || scanState.isDiscoveringMazdaDscDids)))) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -286,6 +290,20 @@ private fun buildDeepScanReport(state: DeepScanViewModel.ScanState, includeMazda
         lines += "Requests use read-only UDS ReadDataByIdentifier (service 0x22)."
         lines += "Raw values are adapter-returned response text, not captured CAN frames."
         state.mazdaDidResults.forEach { result ->
+            lines += "DID ${result.did} — ${result.description}"
+            lines += "Captured at: ${java.time.Instant.ofEpochMilli(result.capturedAtMs)}"
+            lines += "Request: 0x${result.requestAddress} ${result.requestCommand}"
+            lines += "Expected response address: 0x${result.expectedResponseAddress}"
+            lines += "Status: ${result.status}"
+            lines += "Adapter response: ${result.rawResponse}"
+        }
+        lines += ""
+    }
+    if (includeMazdaDetails && state.mazdaDscDidResults.isNotEmpty()) {
+        lines += "MAZDA DSC DID DISCOVERY — request address 0x760 (expected response 0x768)"
+        lines += "Existing wheel-speed DIDs 2B06–2B09 are already decoded and are not repeated here."
+        lines += "New candidates are read-only raw captures; no scaling is assumed."
+        state.mazdaDscDidResults.forEach { result ->
             lines += "DID ${result.did} — ${result.description}"
             lines += "Captured at: ${java.time.Instant.ofEpochMilli(result.capturedAtMs)}"
             lines += "Request: 0x${result.requestAddress} ${result.requestCommand}"
@@ -443,6 +461,39 @@ private fun InfoLine(number: String, text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(number, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = NeonCyan)
         Text(text, fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextSecondary)
+    }
+}
+
+@Composable
+private fun MazdaDscDidDiscoveryCard(
+    results: List<DeepScanViewModel.MazdaDidResult>,
+    progress: Pair<Int, Int>?,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .border(1.dp, NeonPurple.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .background(NeonPurple.copy(alpha = 0.05f)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text("MAZDA DSC CHASSIS DISCOVERY · 0x760", fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold, fontSize = 10.sp, color = NeonPurple)
+        progress?.let { (done, total) ->
+            Text("PROBING $done / $total", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = NeonCyan)
+            LinearProgressIndicator(
+                progress = { if (total > 0) done.toFloat() / total else 0f },
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = NeonCyan, trackColor = SurfaceBorder,
+            )
+        }
+        results.forEach { result ->
+            Text("${result.did} · ${result.description}", fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp, color = TextPrimary)
+            Text(result.status, fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
+            Text(result.rawResponse.take(180), fontFamily = FontFamily.Monospace, fontSize = 9.sp,
+                color = TextSecondary)
+        }
+        Text("Raw-only candidates. Decoder scaling will not be enabled until verified on the vehicle.",
+            fontFamily = FontFamily.Monospace, fontSize = 9.sp, color = TextSecondary)
     }
 }
 

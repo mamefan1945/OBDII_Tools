@@ -62,6 +62,28 @@ object MazdaCx5Protocol {
         REAR_RIGHT_WHEEL_SPEED_DID,
     )
 
+    /**
+     * Additional 2016 CX-5 DSC catalogue leads. The existing four wheel-speed
+     * DIDs remain the vehicle-verified live channels; these candidates are
+     * captured raw only until their exact byte scaling is verified on-vehicle.
+     */
+    val DSC_DISCOVERY_CANDIDATES = listOf(
+        MazdaDidCandidate("2B00", "DSC parking-brake state (raw bit field)"),
+        MazdaDidCandidate("2B0C", "DSC lateral angle (raw signed value; scale unverified)"),
+        MazdaDidCandidate("2B0D", "DSC brake hydraulic pressure (raw count; scale unverified)"),
+        MazdaDidCandidate("2B11", "DSC lateral acceleration (raw signed value; scale unverified)"),
+    )
+
+    const val STEERING_ECU_REQUEST_ID = "730"
+    const val AWD_ECU_REQUEST_ID = "761"
+
+    /** Address hints from the Mazda ECU catalogue, not proof of ECU identity. */
+    fun catalogueModuleHint(requestAddress: String): String? = when (requestAddress.uppercase()) {
+        STEERING_ECU_REQUEST_ID -> "Mazda catalogue hint: Steering/EPS (identity unverified)"
+        AWD_ECU_REQUEST_ID -> "Mazda catalogue hint: 4WD/AWD (identity unverified)"
+        else -> null
+    }
+
     /** The DSC DIDs return one unsigned byte directly in km/h (0..200). */
     fun parseWheelSpeedKph(response: UdsResponse, did: String): Int? {
         if (!response.isSuccess || response.did.uppercase() != did.uppercase() ||

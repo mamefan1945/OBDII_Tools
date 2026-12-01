@@ -103,6 +103,9 @@ class DeepScanViewModel @Inject constructor(
         val isDiscoveringMazdaDids: Boolean = false,
         val mazdaDidProgress: Pair<Int, Int>? = null,
         val mazdaDidResults: List<MazdaDidResult> = emptyList(),
+        val isDiscoveringMazdaDscDids: Boolean = false,
+        val mazdaDscDidProgress: Pair<Int, Int>? = null,
+        val mazdaDscDidResults: List<MazdaDidResult> = emptyList(),
     )
 
     private val capturePreferences = appContext.getSharedPreferences("mazda_diagnostic_captures", Context.MODE_PRIVATE)
@@ -339,7 +342,12 @@ class DeepScanViewModel @Inject constructor(
                     results.add(
                         EcuResult(
                             address = addr,
-                            addressHint = if (addr == "7DF") "OBD2 Broadcast" else guessModuleName(addr),
+                            addressHint = if (addr == "7DF") "OBD2 Broadcast" else
+                                if (connectedVehicle?.make.equals("Mazda", true) &&
+                                    connectedVehicle?.model.orEmpty().contains("CX-5", true) &&
+                                    connectedVehicle?.year == "2016") {
+                                    MazdaCx5Protocol.catalogueModuleHint(addr) ?: guessModuleName(addr)
+                                } else guessModuleName(addr),
                             mode01Pids = mode01.sorted().map { SupportedPid(it, mode01PidName(it)) },
                             mode09Pids = mode09.sorted().map { SupportedPid(it, mode09PidName(it)) },
                             ecuVin = identity?.second,
@@ -412,10 +420,13 @@ class DeepScanViewModel @Inject constructor(
                         discoverMazdaTcmDids()
                         while (scanJob?.isActive == true) delay(100)
                         if (!isActive) return@launch
+                        discoverMazdaDscDids()
+                        while (scanJob?.isActive == true) delay(100)
+                        if (!isActive) return@launch
                         _scanState.value = _scanState.value.copy(
                             isScanning = false,
                             progress = null,
-                            phase = "Complete — standard diagnostics and 2016 CX-5 TCM checks finished",
+                            phase = "Complete — standard diagnostics, TCM and DSC checks finished",
                         )
                         automaticMazdaJob = null
                     }
@@ -557,11 +568,96 @@ class DeepScanViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Read-only Mode 22 discovery against the Mazda CX-5 DSC controller.
+     * Existing wheel-speed DIDs are already decoded and are deliberately not
+     * reprobed here. New catalogue candidates are retained as raw responses
+     * until their scaling is independently validated on this vehicle.
+     */
+    fun discoverMazdaDscDids() {
+        if (scanJob?.isActive == true) return
+        scanJob = viewModelScope.launch {
+            scanMutex.withLock {
+                repository.pausePolling()
+                val candidates = MazdaCx5Protocol.DSC_DISCOVERY_CANDIDATES
+                _scanState.value = _scanState.value.copy(
+                    isDiscoveringMazdaDscDids = true,
+                    mazdaDscDidProgress = 0 to candidates.size,
+                    mazdaDscDidResults = emptyList(),
+                )
+                val results = mutableListOf<MazdaDidResult>()
+                try {
+                    candidates.forEachIndexed { index, candidate ->
+                        if (!isActive) throw CancellationException("Mazda DSC DID discovery cancelled")
+                        val capturedAt = System.currentTimeMillis()
+                        val raw = try {
+                            repository.queryRawUds(MazdaCx5Protocol.DSC_REQUEST_ID, candidate.did)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            "ERROR: ${error.message ?: "communication error"}"
+                        }
+                        val parsed = UdsResponse.parse(MazdaCx5Protocol.DSC_REQUEST_ID, candidate.did, raw)
+                        val status = when {
+                            raw.startsWith("ERROR:", true) -> "ADAPTER ERROR"
+                            parsed.isSuccess -> "POSITIVE RESPONSE — raw only; decoder not verified"
+                            parsed.errorCode != null && parsed.errorCode !in setOf("NC", "ND", "ERR", "UNK") ->
+                                "NEGATIVE RESPONSE — NRC 0x${parsed.errorCode}"
+                            parsed.errorCode == "ND" -> "NO DATA"
+                            parsed.errorCode == "ERR" -> "ADAPTER ERROR"
+                            parsed.errorCode == "UNK" -> "MALFORMED RESPONSE"
+                            else -> "NO RESPONSE"
+                        }
+                        val result = MazdaDidResult(
+                            did = candidate.did,
+                            description = candidate.description,
+                            status = status,
+                            rawResponse = raw.ifBlank { "(no response)" },
+                            requestCommand = "22${candidate.did}",
+                            requestAddress = MazdaCx5Protocol.DSC_REQUEST_ID,
+                            expectedResponseAddress = "768",
+                            capturedAtMs = capturedAt,
+                        )
+                        results += result
+                        if (parsed.isSuccess) {
+                            vehicleDiscoveryRepository.recordMazdaDids(listOf(VehicleDiscoveryItem(
+                                "0x760:22:${candidate.did}", candidate.description, "760",
+                                "Manufacturer-specific UDS DID", false,
+                                "Positive response; raw only; scaling not verified", raw, capturedAt
+                            )))
+                        }
+                        _scanState.value = _scanState.value.copy(
+                            mazdaDscDidProgress = (index + 1) to candidates.size,
+                            mazdaDscDidResults = results.toList(),
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    results += MazdaDidResult(
+                        "----", "DSC discovery error", error.message ?: "Communication error", ""
+                    )
+                    _scanState.value = _scanState.value.copy(mazdaDscDidResults = results.toList())
+                } finally {
+                    _scanState.value = _scanState.value.copy(
+                        isDiscoveringMazdaDscDids = false,
+                        mazdaDscDidProgress = null,
+                    )
+                    repository.resumePolling()
+                }
+            }
+        }
+    }
+
     fun cancelScan() {
         automaticMazdaJob?.cancel()
         automaticMazdaJob = null
         scanJob?.cancel()
-        _scanState.value = _scanState.value.copy(isScanning = false, isProbingMazda = false, isDiscoveringMazdaDids = false, progress = null, mazdaDidProgress = null, phase = "Cancelled")
+        _scanState.value = _scanState.value.copy(
+            isScanning = false, isProbingMazda = false, isDiscoveringMazdaDids = false,
+            isDiscoveringMazdaDscDids = false, progress = null, mazdaDidProgress = null,
+            mazdaDscDidProgress = null, phase = "Cancelled"
+        )
     }
 
     override fun onCleared() {
