@@ -46,6 +46,7 @@ data class SessionDataPoint(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sessionId: Long,
     val timestampMs: Long,
+    val obdTimestampMs: Long? = null,
     val rpm: Int? = null,
     val speedKph: Int? = null,
     val coolantTempC: Int? = null,
