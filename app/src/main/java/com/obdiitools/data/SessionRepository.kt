@@ -169,6 +169,7 @@ class SessionRepository @Inject constructor(
         if (nearbyCvtPoint != null) {
             dao.updatePointWithObd(
                 id = nearbyCvtPoint.id,
+                obdTimestampMs = now,
                 rpm = data.rpm,
                 speedKph = data.speedKph,
                 coolantTempC = data.coolantTempC,
@@ -184,6 +185,7 @@ class SessionRepository @Inject constructor(
                 SessionDataPoint(
                     sessionId = sessionId,
                     timestampMs = now,
+                    obdTimestampMs = now,
                     rpm = data.rpm,
                     speedKph = data.speedKph,
                     coolantTempC = data.coolantTempC,
