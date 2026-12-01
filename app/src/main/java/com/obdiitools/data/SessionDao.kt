@@ -93,8 +93,17 @@ interface SessionDao {
         cvtSecondaryPressureMpa: Float?, cvtTargetSecondaryPressureMpa: Float?,
     )
 
-    @Query("UPDATE session_data_points SET latitude = :latitude, longitude = :longitude, accuracy = :accuracy WHERE id = :id")
-    suspend fun updatePointWithGps(id: Long, latitude: Double, longitude: Double, accuracy: Float)
+    @Query("""
+        UPDATE session_data_points SET
+            latitude = :latitude, longitude = :longitude, accuracy = :accuracy,
+            gpsSpeedKph = :gpsSpeedKph, gpsTimestampMs = :gpsTimestampMs,
+            gpsSpeedAccuracyMps = :gpsSpeedAccuracyMps
+        WHERE id = :id
+    """)
+    suspend fun updatePointWithGps(
+        id: Long, latitude: Double, longitude: Double, accuracy: Float,
+        gpsSpeedKph: Float?, gpsTimestampMs: Long, gpsSpeedAccuracyMps: Float?,
+    )
 
     @Query("""
         UPDATE session_data_points SET
