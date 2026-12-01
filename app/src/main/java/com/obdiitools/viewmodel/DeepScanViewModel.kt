@@ -789,7 +789,7 @@ class DeepScanViewModel @Inject constructor(
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
-                        listOf("ERROR" to "ERROR: \${error.message ?: "communication error"}")
+                        listOf("ERROR" to "ERROR: ${error.message ?: "communication error"}")
                     }
                     val descriptions = mapOf(
                         "10C0" to "Enter Nissan diagnostic session",
@@ -803,7 +803,7 @@ class DeepScanViewModel @Inject constructor(
                     expectedCommands.forEachIndexed { index, command ->
                         if (!isActive) throw CancellationException("Nissan CVT Mode 22 probe cancelled")
                         _scanState.value = _scanState.value.copy(
-                            phase = "Nissan CVT Mode 22 candidate — $command (\${index + 1}/\${expectedCommands.size})",
+                            phase = "Nissan CVT Mode 22 candidate — $command (${index + 1}/${expectedCommands.size})",
                         )
                         val raw = responses[command] ?: if (rawResults.isEmpty()) {
                             "NO DATA / no adapter response"
@@ -824,11 +824,11 @@ class DeepScanViewModel @Inject constructor(
                             command.startsWith("22") && candidate != null ->
                                 "POSITIVE — $candidate km/h candidate (Versa N18 profile; not Sentra-verified)"
                             command.startsWith("22") && Regex("7F22[0-9A-F]{2}").containsMatchIn(compact) ->
-                                "NEGATIVE — NRC \${Regex("7F22([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown"}"
+                                "NEGATIVE — NRC ${Regex("7F22([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown"}"
                             command == "10C0" && Regex("7F10[0-9A-F]{2}").containsMatchIn(compact) ->
-                                "SESSION REJECTED — NRC \${Regex("7F10([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown"}"
+                                "SESSION REJECTED — NRC ${Regex("7F10([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown"}"
                             command == "1081" && Regex("7F10[0-9A-F]{2}").containsMatchIn(compact) ->
-                                "SESSION CLOSE REJECTED — NRC \${Regex("7F10([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown"}"
+                                "SESSION CLOSE REJECTED — NRC ${Regex("7F10([0-9A-F]{2})").find(compact)?.groupValues?.get(1) ?: "unknown"}"
                             raw.startsWith("ERROR:", true) -> "ADAPTER ERROR"
                             raw.contains("NO DATA", true) || raw.isBlank() -> "NO RESPONSE"
                             command.startsWith("22") && compact.startsWith("62") ->
