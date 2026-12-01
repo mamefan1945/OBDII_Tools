@@ -86,6 +86,7 @@ fun CVTScreen(
 ) {
     val connectionState by viewModel.connectionState.collectAsState()
     val cvtData         by viewModel.cvtData.collectAsState()
+    val obdSpeedKph     by viewModel.obdSpeedKph.collectAsState()
     val prefs           by viewModel.userPreferences.collectAsState()
     val sourceDesc      by viewModel.sourceDescription.collectAsState()
     val rawCapture      by viewModel.rawCapture.collectAsState()
@@ -239,6 +240,12 @@ fun CVTScreen(
                     detailText = cvtData.selectorPosition.source.badge,
                 )
                 MetricGrid(cvtData, prefs)
+                SpeedComparisonCard(
+                    obdSpeedKph = obdSpeedKph,
+                    tcmSpeedKph = cvtData.speedKph.value,
+                    byte6Raw = cvtData.tcmByte6Raw.value,
+                    prefs = prefs,
+                )
 
                 if (sourceDesc.contains("controller confirmed", ignoreCase = true)) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -408,6 +415,31 @@ private fun CvtInfoRow(label: String, value: String) {
             fontSize = 14.sp,
             color = TextPrimary,
         )
+    }
+}
+
+@Composable
+private fun SpeedComparisonCard(
+    obdSpeedKph: Int?,
+    tcmSpeedKph: Int?,
+    byte6Raw: Int?,
+    prefs: UserPreferences,
+) {
+    GlassCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("SPEED SOURCE COMPARISON", fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold, fontSize = 10.sp, color = NeonCyan)
+            Text("OBD PID 0D: ${obdSpeedKph?.let { UnitConverter.formatSpeed(it, prefs.speedUnit) }?.let { "$it ${prefs.speedUnit.symbol}" } ?: "N/A"}",
+                fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextPrimary)
+            Text("CVT7 2101 BYTE 15: ${tcmSpeedKph?.let { UnitConverter.formatSpeed(it, prefs.speedUnit) }?.let { "$it ${prefs.speedUnit.symbol}" } ?: "N/A"}",
+                fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = TextPrimary)
+            Text("Live values update on separate polling cycles; the live difference is intentionally not calculated.",
+                fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary)
+            Text("TCM BYTE 6 (RAW / UNIDENTIFIED): ${byte6Raw?.toString() ?: "N/A"}",
+                fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = TextSecondary)
+            Text("Byte 6 is shown as a raw value only; its meaning and units are not verified. Compare speeds only when both readings are current and the vehicle is steady.",
+                fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary)
+        }
     }
 }
 
