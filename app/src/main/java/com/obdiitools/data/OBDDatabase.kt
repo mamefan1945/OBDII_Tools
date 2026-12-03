@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SessionEntity::class, SessionDataPoint::class],
-    version = 16,
+    version = 17,
     exportSchema = true,
 )
 abstract class OBDDatabase : RoomDatabase() {
@@ -56,6 +56,22 @@ abstract class OBDDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterManufacturerData TEXT NOT NULL DEFAULT ''")
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterModel TEXT NOT NULL DEFAULT ''")
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterModelConfidence TEXT NOT NULL DEFAULT 'unknown'")
+            }
+        }
+
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsBearingDegrees REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gpsBearingAccuracyDegrees REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN cvtTimestampMs INTEGER")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN linearAccelerationX REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN linearAccelerationY REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN linearAccelerationZ REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN accelerometerTimestampMs INTEGER")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gyroscopeX REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gyroscopeY REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gyroscopeZ REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN gyroscopeTimestampMs INTEGER")
             }
         }
 

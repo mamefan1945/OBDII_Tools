@@ -90,6 +90,19 @@ object SessionBackup {
                         .put("gpsSpeedKph", p.gpsSpeedKph ?: JSONObject.NULL)
                         .put("gpsTimestampMs", p.gpsTimestampMs ?: JSONObject.NULL)
                         .put("gpsSpeedAccuracyMps", p.gpsSpeedAccuracyMps ?: JSONObject.NULL)
+                        .put("gpsBearingDegrees", p.gpsBearingDegrees ?: JSONObject.NULL)
+                        .put("gpsBearingAccuracyDegrees", p.gpsBearingAccuracyDegrees ?: JSONObject.NULL)
+                }
+                if (options.includeTelemetry) {
+                    point.put("cvtTimestampMs", p.cvtTimestampMs ?: JSONObject.NULL)
+                        .put("linearAccelerationX", p.linearAccelerationX ?: JSONObject.NULL)
+                        .put("linearAccelerationY", p.linearAccelerationY ?: JSONObject.NULL)
+                        .put("linearAccelerationZ", p.linearAccelerationZ ?: JSONObject.NULL)
+                        .put("accelerometerTimestampMs", p.accelerometerTimestampMs ?: JSONObject.NULL)
+                        .put("gyroscopeX", p.gyroscopeX ?: JSONObject.NULL)
+                        .put("gyroscopeY", p.gyroscopeY ?: JSONObject.NULL)
+                        .put("gyroscopeZ", p.gyroscopeZ ?: JSONObject.NULL)
+                        .put("gyroscopeTimestampMs", p.gyroscopeTimestampMs ?: JSONObject.NULL)
                 }
                 if (options.includeTelemetry || options.includeGps) pointArray.put(point)
             }
@@ -177,6 +190,17 @@ object SessionBackup {
                 gpsSpeedKph = o.nullableFloat("gpsSpeedKph"),
                 gpsTimestampMs = o.nullableLong("gpsTimestampMs"),
                 gpsSpeedAccuracyMps = o.nullableFloat("gpsSpeedAccuracyMps"),
+                gpsBearingDegrees = o.nullableFloat("gpsBearingDegrees"),
+                gpsBearingAccuracyDegrees = o.nullableFloat("gpsBearingAccuracyDegrees"),
+                cvtTimestampMs = o.nullableLong("cvtTimestampMs"),
+                linearAccelerationX = o.nullableFloat("linearAccelerationX"),
+                linearAccelerationY = o.nullableFloat("linearAccelerationY"),
+                linearAccelerationZ = o.nullableFloat("linearAccelerationZ"),
+                accelerometerTimestampMs = o.nullableLong("accelerometerTimestampMs"),
+                gyroscopeX = o.nullableFloat("gyroscopeX"),
+                gyroscopeY = o.nullableFloat("gyroscopeY"),
+                gyroscopeZ = o.nullableFloat("gyroscopeZ"),
+                gyroscopeTimestampMs = o.nullableLong("gyroscopeTimestampMs"),
             )
         }
         return ImportedSessionBackup(sessions, points)
@@ -235,6 +259,17 @@ object SessionBackup {
                     gpsSpeedKph = cell("gps_speed_kph")?.toFloatOrNull(),
                     gpsTimestampMs = cell("gps_timestamp_ms")?.toLongOrNull(),
                     gpsSpeedAccuracyMps = cell("gps_speed_accuracy_mps")?.toFloatOrNull(),
+                    gpsBearingDegrees = cell("gps_bearing_deg")?.toFloatOrNull(),
+                    gpsBearingAccuracyDegrees = cell("gps_bearing_accuracy_deg")?.toFloatOrNull(),
+                    cvtTimestampMs = cell("cvt_timestamp_ms")?.toLongOrNull(),
+                    linearAccelerationX = cell("linear_accel_x_mps2")?.toFloatOrNull(),
+                    linearAccelerationY = cell("linear_accel_y_mps2")?.toFloatOrNull(),
+                    linearAccelerationZ = cell("linear_accel_z_mps2")?.toFloatOrNull(),
+                    accelerometerTimestampMs = cell("accelerometer_timestamp_ms")?.toLongOrNull(),
+                    gyroscopeTimestampMs = cell("gyroscope_timestamp_ms")?.toLongOrNull(),
+                    gyroscopeX = cell("gyro_x_rad_s")?.toFloatOrNull(),
+                    gyroscopeY = cell("gyro_y_rad_s")?.toFloatOrNull(),
+                    gyroscopeZ = cell("gyro_z_rad_s")?.toFloatOrNull(),
                 )
             }
         }

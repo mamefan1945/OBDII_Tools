@@ -23,11 +23,13 @@ import javax.inject.Singleton
 class SessionRepository @Inject constructor(
     private val dao: SessionDao,
     private val gpsRepository: GpsRepository,
+    private val motionSensorRepository: MotionSensorRepository,
 ) {
     private val mutex = Mutex()
     private val lifecycleMutex = Mutex()
     private val gpsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var gpsCollectionJob: Job? = null
+    private var motionCollectionJob: Job? = null
     private var currentSessionId: Long? = null
     private var sessionMaxRpm: Int? = null
     private var sessionMaxSpeed: Int? = null
@@ -111,6 +113,8 @@ class SessionRepository @Inject constructor(
                             location.takeIf { it.hasSpeed() }?.speed?.times(3.6f),
                             location.time,
                             location.takeIf { it.hasSpeedAccuracy() }?.speedAccuracyMetersPerSecond,
+                            location.takeIf { it.hasBearing() }?.bearing,
+                            if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearingAccuracy()) location.bearingAccuracyDegrees else null,
                         )
                     } else {
                         dao.insertDataPoint(
@@ -123,6 +127,8 @@ class SessionRepository @Inject constructor(
                                 gpsSpeedKph = location.takeIf { it.hasSpeed() }?.speed?.times(3.6f),
                                 gpsTimestampMs = location.time,
                                 gpsSpeedAccuracyMps = location.takeIf { it.hasSpeedAccuracy() }?.speedAccuracyMetersPerSecond,
+                                gpsBearingDegrees = location.takeIf { it.hasBearing() }?.bearing,
+                                gpsBearingAccuracyDegrees = if (android.os.Build.VERSION.SDK_INT >= 26 && location.hasBearingAccuracy()) location.bearingAccuracyDegrees else null,
                             )
                         )
                     }
@@ -130,6 +136,25 @@ class SessionRepository @Inject constructor(
             }
         }
         gpsRepository.startUpdates()
+        motionCollectionJob?.cancel()
+        motionSensorRepository.start()
+        motionCollectionJob = gpsScope.launch {
+            motionSensorRepository.samples.collect { sample ->
+                val activeSessionId = currentSessionId ?: return@collect
+                dao.insertDataPoint(SessionDataPoint(
+                    sessionId = activeSessionId,
+                    timestampMs = sample.timestampMs,
+                    linearAccelerationX = sample.accelerationX,
+                    linearAccelerationY = sample.accelerationY,
+                    linearAccelerationZ = sample.accelerationZ,
+                    accelerometerTimestampMs = sample.accelerationTimestampMs,
+                    gyroscopeX = sample.gyroscopeX,
+                    gyroscopeY = sample.gyroscopeY,
+                    gyroscopeZ = sample.gyroscopeZ,
+                    gyroscopeTimestampMs = sample.gyroscopeTimestampMs,
+                ))
+            }
+        }
         id
     }
 
@@ -259,12 +284,14 @@ class SessionRepository @Inject constructor(
             data.speedKph.value, data.engineRpm.value, data.slipRpm.value,
             data.cvtTempC.value, data.cvtRatio.value, data.primaryPressureMpa.value,
             data.secondaryPressureMpa.value, data.targetSecondaryPressureMpa.value,
+            data.tcmByte6Raw.value,
         )
         if (values.all { it == null }) return@withLock
         val nearbyObdPoint = dao.findNearbyObdPoint(sessionId, now, SESSION_POINT_MATCH_WINDOW_MS)
         if (nearbyObdPoint != null) {
             dao.updatePointWithCvt(
                 id = nearbyObdPoint.id,
+                cvtTimestampMs = now,
                 cvtSpeedKph = data.speedKph.value,
                 cvtSpeedAuxByte6Raw = data.tcmByte6Raw.value,
                 cvtEngineRpm = data.engineRpm.value,
@@ -280,6 +307,7 @@ class SessionRepository @Inject constructor(
                 SessionDataPoint(
                     sessionId = sessionId,
                     timestampMs = now,
+                    cvtTimestampMs = now,
                     cvtSpeedKph = data.speedKph.value,
                     cvtSpeedAuxByte6Raw = data.tcmByte6Raw.value,
                     cvtEngineRpm = data.engineRpm.value,
@@ -307,6 +335,9 @@ class SessionRepository @Inject constructor(
                         val distKm: Float?, val speedSum: Long, val speedCount: Int, val fuelLitres: Float?)
 
         gpsRepository.stopUpdates()
+        motionSensorRepository.stop()
+        motionCollectionJob?.cancelAndJoin()
+        motionCollectionJob = null
         gpsCollectionJob?.cancelAndJoin()
         gpsCollectionJob = null
 

@@ -81,6 +81,7 @@ interface SessionDao {
 
     @Query("""
         UPDATE session_data_points SET
+            cvtTimestampMs = :cvtTimestampMs,
             cvtSpeedKph = :cvtSpeedKph, cvtSpeedAuxByte6Raw = :cvtSpeedAuxByte6Raw, cvtEngineRpm = :cvtEngineRpm,
             cvtSlipRpm = :cvtSlipRpm, cvtTempC = :cvtTempC, cvtRatio = :cvtRatio,
             cvtPrimaryPressureMpa = :cvtPrimaryPressureMpa,
@@ -89,7 +90,7 @@ interface SessionDao {
         WHERE id = :id
     """)
     suspend fun updatePointWithCvt(
-        id: Long, cvtSpeedKph: Int?, cvtSpeedAuxByte6Raw: Int?, cvtEngineRpm: Int?, cvtSlipRpm: Int?,
+        id: Long, cvtTimestampMs: Long, cvtSpeedKph: Int?, cvtSpeedAuxByte6Raw: Int?, cvtEngineRpm: Int?, cvtSlipRpm: Int?,
         cvtTempC: Int?, cvtRatio: Float?, cvtPrimaryPressureMpa: Float?,
         cvtSecondaryPressureMpa: Float?, cvtTargetSecondaryPressureMpa: Float?,
     )
@@ -98,12 +99,15 @@ interface SessionDao {
         UPDATE session_data_points SET
             latitude = :latitude, longitude = :longitude, accuracy = :accuracy,
             gpsSpeedKph = :gpsSpeedKph, gpsTimestampMs = :gpsTimestampMs,
-            gpsSpeedAccuracyMps = :gpsSpeedAccuracyMps
+            gpsSpeedAccuracyMps = :gpsSpeedAccuracyMps,
+            gpsBearingDegrees = :gpsBearingDegrees,
+            gpsBearingAccuracyDegrees = :gpsBearingAccuracyDegrees
         WHERE id = :id
     """)
     suspend fun updatePointWithGps(
         id: Long, latitude: Double, longitude: Double, accuracy: Float,
         gpsSpeedKph: Float?, gpsTimestampMs: Long, gpsSpeedAccuracyMps: Float?,
+        gpsBearingDegrees: Float?, gpsBearingAccuracyDegrees: Float?,
     )
 
     @Query("""

@@ -123,7 +123,12 @@ object SessionExporter {
         if (options.includeGps) columns += listOf(
             "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph",
             "gps_timestamp_ms", "obd_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
-            "speed_calibration_pair_eligible",
+            "speed_calibration_pair_eligible", "gps_bearing_deg", "gps_bearing_accuracy_deg",
+        )
+        columns += listOf(
+            "cvt_timestamp_ms", "accelerometer_timestamp_ms", "linear_accel_x_mps2",
+            "linear_accel_y_mps2", "linear_accel_z_mps2", "gyroscope_timestamp_ms",
+            "gyro_x_rad_s", "gyro_y_rad_s", "gyro_z_rad_s",
         )
         sb.appendLine(columns.joinToString(","))
 
@@ -145,7 +150,10 @@ object SessionExporter {
             if (options.includeCvtTelemetry) row += listOf(
                 pt.cvtSpeedKph?.toString().orEmpty(),
                 pt.cvtSpeedAuxByte6Raw?.toString().orEmpty(),
-                if (pt.speedKph != null && pt.cvtSpeedKph != null) (pt.speedKph - pt.cvtSpeedKph).toString() else "",
+                if (pt.speedKph != null && pt.cvtSpeedKph != null &&
+                    pt.obdTimestampMs != null && pt.cvtTimestampMs != null &&
+                    kotlin.math.abs(pt.obdTimestampMs - pt.cvtTimestampMs) <= 300L)
+                    (pt.speedKph - pt.cvtSpeedKph).toString() else "",
                 pt.cvtEngineRpm?.toString().orEmpty(),
                 pt.cvtSlipRpm?.toString().orEmpty(),
                 pt.cvtSlipRpm?.let(::rawSlipHex).orEmpty(),
@@ -178,6 +186,19 @@ object SessionExporter {
                 pt.gpsSpeedAccuracyMps?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 if (pt.gpsTimestampMs != null && pt.obdTimestampMs != null) (pt.gpsTimestampMs - pt.obdTimestampMs).toString() else "",
                 SpeedCalibrationAnalyzer.isEligiblePair(pt).toString(),
+                pt.gpsBearingDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.gpsBearingAccuracyDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+            )
+            row += listOf(
+                pt.cvtTimestampMs?.toString().orEmpty(),
+                pt.accelerometerTimestampMs?.toString().orEmpty(),
+                pt.linearAccelerationX?.let { "%.4f".format(Locale.US, it) }.orEmpty(),
+                pt.linearAccelerationY?.let { "%.4f".format(Locale.US, it) }.orEmpty(),
+                pt.linearAccelerationZ?.let { "%.4f".format(Locale.US, it) }.orEmpty(),
+                pt.gyroscopeTimestampMs?.toString().orEmpty(),
+                pt.gyroscopeX?.let { "%.5f".format(Locale.US, it) }.orEmpty(),
+                pt.gyroscopeY?.let { "%.5f".format(Locale.US, it) }.orEmpty(),
+                pt.gyroscopeZ?.let { "%.5f".format(Locale.US, it) }.orEmpty(),
             )
             sb.appendLine(row.joinToString(","))
         }
