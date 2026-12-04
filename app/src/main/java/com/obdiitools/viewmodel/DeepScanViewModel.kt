@@ -263,12 +263,13 @@ class DeepScanViewModel @Inject constructor(
 
                 if (!isActive) return@launch
 
-                // Always probe broadcast address; on a VIN-confirmed Nissan also
-                // include Car Scanner's documented ABS request address (740), even
-                // if the generic discovery request did not elicit a response.
+                // Car Scanner's NissanCANECU catalogue identifies these
+                // request/response pairs as chassis/braking-related modules. Their
+                // presence on this particular vehicle is NOT assumed. Include them
+                // as read-only identification candidates for VIN-confirmed Nissans.
                 val isNissan = connectedVehicle?.make.equals("Nissan", ignoreCase = true)
                 val addresses = (listOf("7DF") + foundAddresses +
-                    if (isNissan) listOf("740") else emptyList()).distinct()
+                    if (isNissan) NISSAN_CHASSIS_PROBE_ADDRESSES else emptyList()).distinct()
 
                 // ── Phase 2: PID bitmask per address ─────────────────────────
                 val results = mutableListOf<EcuResult>()
@@ -278,7 +279,17 @@ class DeepScanViewModel @Inject constructor(
                         phase = "Mode 01 PIDs — ECU 0x$addr",
                         progress = (idx + 1) to addresses.size,
                     )
-                    val mode01 = repository.queryModeSupport(addr, "01")
+                    // Forced Nissan chassis candidates that did not answer
+                    // generic discovery get only the targeted read-only identity
+                    // probes below. Avoid seven Mode-01 bitmap requests to a
+                    // module that may not even be fitted to this model.
+                    val mode01 = if (isNissan &&
+                        addr in NISSAN_CHASSIS_PROBE_ADDRESSES &&
+                        addr !in foundAddresses) {
+                        emptySet()
+                    } else {
+                        repository.queryModeSupport(addr, "01")
+                    }
                     if (!isActive) return@forEachIndexed
 
                     // Bitmaps are only advertised capability. Validate every
@@ -966,14 +977,25 @@ class DeepScanViewModel @Inject constructor(
     companion object {
         private const val MAX_RAW_MODE01_CANDIDATES_PER_ECU = 12
 
-        // Verified request/response pairs copied from Car Scanner's NissanCANECU
-        // table. Keep this intentionally small until additional addresses are
-        // confirmed by the reference table and/or vehicle captures.
+        // Request/response pairs transcribed from Car Scanner's NissanCANECU
+        // table. These are cross-model Nissan candidates, not proof that a module
+        // is fitted to the 2016 Sentra. All extra probes below are read-only.
         private val NISSAN_RESPONSE_HEADERS = mapOf(
             "7E0" to "7E8",
             "7E1" to "7E9",
             "740" to "760", // ABS
             "745" to "765", // BCM
+            "73F" to "761", // Vehicle stability control
+            "723" to "735", // Intelligent brake assist
+            "70E" to "70F", // e-ACT brake controller
+            "7B0" to "7B8", // Electronically controlled brake system
+        )
+
+        // Keep this list limited to chassis/braking candidates relevant to the
+        // requested signals. Do not add the catalogue's unrelated airbags, HVAC,
+        // steering variants, etc. merely because they appear in its global table.
+        private val NISSAN_CHASSIS_PROBE_ADDRESSES = listOf(
+            "740", "73F", "723", "70E", "7B0"
         )
 
         private fun isPositiveMode01Response(raw: String, pid: String): Boolean {
