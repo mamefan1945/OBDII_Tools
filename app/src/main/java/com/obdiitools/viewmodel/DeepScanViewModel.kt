@@ -285,7 +285,7 @@ class DeepScanViewModel @Inject constructor(
                     // module that may not even be fitted to this model.
                     val mode01 = if (isNissan &&
                         addr in NISSAN_CHASSIS_PROBE_ADDRESSES &&
-                        addr !in foundAddresses) {
+                        addr != "740" && addr !in foundAddresses) {
                         emptySet()
                     } else {
                         repository.queryModeSupport(addr, "01")

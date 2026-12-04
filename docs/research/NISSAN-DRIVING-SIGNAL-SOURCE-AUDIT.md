@@ -101,7 +101,7 @@ Deep Scan now includes these extra Nissan chassis/braking request/response candi
 
 The existing `740 → 760` ABS candidate remains.
 
-For VIN-confirmed Nissan vehicles, these candidates receive targeted read-only identification probes. If a candidate did not respond during generic ECU discovery, Deep Scan skips the broad Mode 01 bitmap sweep for that forced candidate and proceeds to the bounded identity reads instead. A response or part number is evidence of a responding module, not proof that it exposes a requested sensor.
+For VIN-confirmed Nissan vehicles, these candidates receive targeted read-only identification probes. For the four newly added optional candidates (73F, 723, 70E and 7B0), if a candidate did not respond during generic ECU discovery, Deep Scan skips the broad Mode 01 bitmap sweep and proceeds to the bounded identity reads instead. The pre-existing 740 ABS behavior is preserved. A response or part number is evidence of a responding module, not proof that it exposes a requested sensor.
 
 ## 5. Next validation on the actual Sentra
 
