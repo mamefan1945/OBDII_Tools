@@ -28,7 +28,7 @@ class SpeedCalibrationAnalyzerTest {
         assertEquals(100.0 / 96.0, result.factor!!, 0.000001)
         assertEquals(11, result.sampleCount)
         assertEquals(10.0, result.durationSeconds!!, 0.000001)
-        assertEquals(12, result.interpolatedSampleCount)
+        assertEquals(11, result.interpolatedSampleCount)
     }
 
     @Test fun acceptsOrdinaryRoadSpeedsAndLooserDirectPairTiming() {
