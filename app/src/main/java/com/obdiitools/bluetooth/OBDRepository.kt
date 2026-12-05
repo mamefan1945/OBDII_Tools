@@ -182,16 +182,16 @@ class OBDRepository @Inject constructor(
         val transmission = dashboard?.transmission
         val wheelSamples = listOfNotNull(
             transmission?.frontLeftWheelSpeedKph?.let { speed ->
-                dashboard.frontLeftWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+                dashboard?.frontLeftWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
             },
             transmission?.frontRightWheelSpeedKph?.let { speed ->
-                dashboard.frontRightWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+                dashboard?.frontRightWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
             },
             transmission?.rearLeftWheelSpeedKph?.let { speed ->
-                dashboard.rearLeftWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+                dashboard?.rearLeftWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
             },
             transmission?.rearRightWheelSpeedKph?.let { speed ->
-                dashboard.rearRightWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+                dashboard?.rearRightWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
             },
         )
         val reading = com.obdiitools.obd.VehicleSpeedResolver.resolve(
