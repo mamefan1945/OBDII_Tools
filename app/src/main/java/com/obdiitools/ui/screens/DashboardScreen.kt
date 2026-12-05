@@ -70,6 +70,7 @@ fun DashboardScreen(
     val connectionState by viewModel.connectionState.collectAsState()
     val data by viewModel.obdData.collectAsState()
     val mazdaCx5Data by viewModel.mazdaCx5DashboardData.collectAsState()
+    val vehicleSpeed by viewModel.vehicleSpeed.collectAsState()
     val livePidValues by viewModel.livePidValues.collectAsState()
     val confirmedPids by viewModel.confirmedPids.collectAsState()
     val previouslyKnownPids by viewModel.previouslyKnownPids.collectAsState()
@@ -88,6 +89,7 @@ fun DashboardScreen(
             DashboardContent(
                 data = data,
                 mazdaCx5Data = mazdaCx5Data,
+                vehicleSpeed = vehicleSpeed,
                 livePidValues = livePidValues,
                 confirmedPids = confirmedPids,
                 previouslyKnownPids = previouslyKnownPids,
@@ -104,6 +106,7 @@ fun DashboardScreen(
 private fun DashboardContent(
     data: OBDData,
     mazdaCx5Data: MazdaCx5DashboardData?,
+    vehicleSpeed: com.obdiitools.obd.VehicleSpeedReading?,
     livePidValues: Map<String, Float>,
     confirmedPids: Set<String>,
     previouslyKnownPids: Set<String>,
@@ -157,7 +160,7 @@ private fun DashboardContent(
         }
 
         // Primary gauges — only show values confirmed by repeated live samples.
-        if (confirmedPids.any { it in setOf("010C", "010D") }) Row(
+        if ("010C" in confirmedPids || vehicleSpeed != null) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
@@ -173,8 +176,8 @@ private fun DashboardContent(
                 accentColor = NeonCyan,
                 showColorZones = true,
             )
-            if ("010D" in confirmedPids) CircularGauge(
-                value = data.speedKph?.let { UnitConverter.speed(it, prefs.speedUnit) },
+            if (vehicleSpeed != null) CircularGauge(
+                value = UnitConverter.speed(vehicleSpeed.speedKph, prefs.speedUnit),
                 minValue = 0f,
                 maxValue = UnitConverter.speedMax(prefs.speedUnit),
                 label = "SPEED",
@@ -182,6 +185,16 @@ private fun DashboardContent(
                 size = 170.dp,
                 accentColor = NeonOrange,
                 showColorZones = false,
+            )
+        }
+        vehicleSpeed?.let { selected ->
+            Text(
+                text = "SPEED SOURCE: ${selected.source.label}" +
+                    if (selected.contributingWheelCount > 0) " (${selected.contributingWheelCount}/4 wheels, spread ${selected.wheelSpreadKph} km/h)" else "",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                color = TextSecondary,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             )
         }
 
@@ -274,7 +287,7 @@ private fun DashboardContent(
                     accentColor = NeonOrange,
                 )
                 val maf = data.mafGramsPerSec
-                val spd = data.speedKph
+                val spd = vehicleSpeed?.speedKph ?: data.speedKph
                 if ("0110" in confirmedPids && maf != null) {
                     val isIdling = spd == null || spd < 5
                     val econValue: Float?
