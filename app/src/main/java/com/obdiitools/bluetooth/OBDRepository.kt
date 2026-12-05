@@ -1800,6 +1800,10 @@ class OBDRepository @Inject constructor(
                 lastObdSpeedCapturedAtMs = capturedAt
                 refreshVehicleSpeedSelection()
                 sessionRepository.recordSpeedSample(parsed, capturedAt)
+            } else if (pid == ELM327Protocol.PID.SPEED) {
+                lastObdSpeedKph = null
+                lastObdSpeedCapturedAtMs = null
+                refreshVehicleSpeedSelection()
             }
             if (pid == ELM327Protocol.PID.AMBIENT_TEMP) {
                 val now = SystemClock.elapsedRealtime()
