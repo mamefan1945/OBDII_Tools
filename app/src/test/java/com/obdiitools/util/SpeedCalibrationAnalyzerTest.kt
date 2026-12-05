@@ -40,7 +40,7 @@ class SpeedCalibrationAnalyzerTest {
     }
 
     @Test fun aggregatesMultipleStableWindowsUsingMedianFactor() {
-        val points = (0..21).map { point(it * 1_000L) }
+        val points = (0..22).map { point(it * 1_000L) }
         val result = SpeedCalibrationAnalyzer.analyze(points)
         assertEquals(2, result.completedWindows)
         assertEquals(100.0 / 96.0, result.factor!!, 0.000001)
