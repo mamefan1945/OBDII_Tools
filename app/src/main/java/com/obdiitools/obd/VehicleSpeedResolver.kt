@@ -18,7 +18,7 @@ data class VehicleSpeedReading(
     val capturedAtMs: Long,
     val contributingWheelCount: Int = 0,
     val wheelSpreadKph: Int? = null,
-}
+)
 
 /**
  * Selects an operational speed source using vehicle-side readings only.
