@@ -74,6 +74,14 @@ class OBDRepository @Inject constructor(
     private val _mazdaCx5DashboardData = MutableStateFlow<MazdaCx5DashboardData?>(null)
     val mazdaCx5DashboardData: StateFlow<MazdaCx5DashboardData?> = _mazdaCx5DashboardData.asStateFlow()
 
+    private val _vehicleSpeed = MutableStateFlow<com.obdiitools.obd.VehicleSpeedReading?>(null)
+    val vehicleSpeed: StateFlow<com.obdiitools.obd.VehicleSpeedReading?> = _vehicleSpeed.asStateFlow()
+    @Volatile private var activeVehicleMake = ""
+    @Volatile private var activeVehicleModel = ""
+    @Volatile private var lastObdSpeedKph: Int? = null
+    @Volatile private var lastObdSpeedCapturedAtMs: Long? = null
+    private var lastReportedVehicleSpeedSource: com.obdiitools.obd.VehicleSpeedSource? = null
+
     private val _nissanCvt7Data = MutableStateFlow(com.obdiitools.obd.CVTData())
     val nissanCvt7Data: StateFlow<com.obdiitools.obd.CVTData> = _nissanCvt7Data.asStateFlow()
     private val _nissanCvt7Status = MutableStateFlow("Waiting for Nissan vehicle identification…")
@@ -117,6 +125,8 @@ class OBDRepository @Inject constructor(
     }
 
     fun setVehicleIdentity(vin: String?, make: String = "", model: String = "") {
+        val normalizedMake = make.trim()
+        val normalizedModel = model.trim()
         val normalized = vin.orEmpty().uppercase().filter { it.isLetterOrDigit() }
         val key = if (normalized.length == 17 && normalized != "00000000000000000") {
             val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -124,7 +134,18 @@ class OBDRepository @Inject constructor(
             "vin_" + digest.joinToString("") { "%02x".format(it) }
         } else null
         val vehicleChanged = activeVehicleProfileKey != key
+        val identityChanged = vehicleChanged ||
+            !activeVehicleMake.equals(normalizedMake, ignoreCase = true) ||
+            !activeVehicleModel.equals(normalizedModel, ignoreCase = true)
         activeVehicleProfileKey = key
+        activeVehicleMake = normalizedMake
+        activeVehicleModel = normalizedModel
+        if (identityChanged) {
+            lastObdSpeedKph = null
+            lastObdSpeedCapturedAtMs = null
+            lastReportedVehicleSpeedSource = null
+            _vehicleSpeed.value = null
+        }
         _previouslyKnownPids.value = key?.let {
             capabilityProfilePreferences.getStringSet(it, emptySet())?.toSet()
         } ?: emptySet()
@@ -152,6 +173,48 @@ class OBDRepository @Inject constructor(
             startNissanCvt7SessionPolling()
         } else {
             stopNissanCvt7SessionPolling()
+        }
+        refreshVehicleSpeedSelection()
+    }
+
+    private fun refreshVehicleSpeedSelection() {
+        val dashboard = _mazdaCx5DashboardData.value
+        val transmission = dashboard?.transmission
+        val wheelSamples = listOfNotNull(
+            transmission?.frontLeftWheelSpeedKph?.let { speed ->
+                dashboard.frontLeftWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+            },
+            transmission?.frontRightWheelSpeedKph?.let { speed ->
+                dashboard.frontRightWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+            },
+            transmission?.rearLeftWheelSpeedKph?.let { speed ->
+                dashboard.rearLeftWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+            },
+            transmission?.rearRightWheelSpeedKph?.let { speed ->
+                dashboard.rearRightWheelSpeedCapturedAtMs?.let { com.obdiitools.obd.WheelSpeedObservation(speed, it) }
+            },
+        )
+        val reading = com.obdiitools.obd.VehicleSpeedResolver.resolve(
+            make = activeVehicleMake,
+            model = activeVehicleModel,
+            obdSpeedKph = lastObdSpeedKph,
+            obdCapturedAtMs = lastObdSpeedCapturedAtMs,
+            wheelSpeeds = wheelSamples,
+            nowMs = System.currentTimeMillis(),
+        )
+        _vehicleSpeed.value = reading
+        if (reading != null && reading.source != lastReportedVehicleSpeedSource) {
+            lastReportedVehicleSpeedSource = reading.source
+            val detail = buildString {
+                append("source=").append(reading.source.name)
+                append("; speed_kph=").append(reading.speedKph)
+                append("; captured_at_ms=").append(reading.capturedAtMs)
+                if (reading.contributingWheelCount > 0) {
+                    append("; wheel_count=").append(reading.contributingWheelCount)
+                    append("; wheel_spread_kph=").append(reading.wheelSpreadKph)
+                }
+            }
+            scope.launch { sessionRepository.recordDiagnosticEvent("VEHICLE_SPEED_SOURCE", detail) }
         }
     }
 
@@ -1647,6 +1710,7 @@ class OBDRepository @Inject constructor(
                 )
             } else null
         }
+        refreshVehicleSpeedSelection()
 
         if (receivedValidData && (gearFresh || temperatureFresh || frontLeftFresh || frontRightFresh || rearLeftFresh || rearRightFresh)) {
             sessionRepository.recordMazdaTcmData(
@@ -1731,7 +1795,11 @@ class OBDRepository @Inject constructor(
                 recordFuelPollDiagnostic(pid, "SEQUENTIAL", raw, parsed, true)
             }
             if (pid == ELM327Protocol.PID.SPEED && parsed is Int) {
-                sessionRepository.recordSpeedSample(parsed, System.currentTimeMillis())
+                val capturedAt = System.currentTimeMillis()
+                lastObdSpeedKph = parsed
+                lastObdSpeedCapturedAtMs = capturedAt
+                refreshVehicleSpeedSelection()
+                sessionRepository.recordSpeedSample(parsed, capturedAt)
             }
             if (pid == ELM327Protocol.PID.AMBIENT_TEMP) {
                 val now = SystemClock.elapsedRealtime()
