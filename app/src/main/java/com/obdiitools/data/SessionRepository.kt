@@ -160,8 +160,12 @@ class SessionRepository @Inject constructor(
         id
     }
 
-    /** Store each independently polled OBD speed with its actual acquisition time. */
-    suspend fun recordSpeedSample(speedKph: Int, capturedAtMs: Long = System.currentTimeMillis()) = mutex.withLock {
+    /** Store independently sampled selected vehicle speed with its source and acquisition time. */
+    suspend fun recordSpeedSample(
+        speedKph: Int,
+        capturedAtMs: Long = System.currentTimeMillis(),
+        source: String? = null,
+    ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
         if (speedKph < 0 || capturedAtMs - lastDedicatedSpeedSampleMs < 650L) return@withLock
         lastDedicatedSpeedSampleMs = capturedAtMs
@@ -171,17 +175,23 @@ class SessionRepository @Inject constructor(
                 timestampMs = capturedAtMs,
                 obdTimestampMs = capturedAtMs,
                 speedKph = speedKph,
+                diagnosticEventType = source?.let { "VEHICLE_SPEED_SAMPLE" },
+                diagnosticEventDetail = source?.let { "source=$it" },
             )
         )
     }
 
-    suspend fun recordDataPoint(data: OBDData) = mutex.withLock {
+    suspend fun recordDataPoint(
+        data: OBDData,
+        selectedVehicleSpeed: com.obdiitools.obd.VehicleSpeedReading? = null,
+    ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
         val now = System.currentTimeMillis()
+        val effectiveSpeedKph = selectedVehicleSpeed?.speedKph ?: data.speedKph
 
         data.rpm?.let { if (sessionMaxRpm == null || it > sessionMaxRpm!!) sessionMaxRpm = it }
         data.coolantTempC?.let { if (sessionMaxCoolant == null || it > sessionMaxCoolant!!) sessionMaxCoolant = it }
-        data.speedKph?.let { speed ->
+        effectiveSpeedKph?.let { speed ->
             if (sessionMaxSpeed == null || speed > sessionMaxSpeed!!) sessionMaxSpeed = speed
             sessionSpeedSum += speed
             sessionSpeedCount++
@@ -204,7 +214,7 @@ class SessionRepository @Inject constructor(
             }
         }
 
-        lastSpeedKph = data.speedKph
+        lastSpeedKph = effectiveSpeedKph
         lastTimestampMs = now
 
         val nearbyCvtPoint = dao.findNearbyCvtOnlyPoint(sessionId, now, SESSION_POINT_MATCH_WINDOW_MS)
