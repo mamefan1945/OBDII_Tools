@@ -1470,7 +1470,7 @@ class OBDRepository @Inject constructor(
 
         // --- Session data point every 5th cycle (~1s) ---
         if (pollCycleCount % 5 == 0) {
-            scope.launch { sessionRepository.recordDataPoint(_obdData.value) }
+            scope.launch { sessionRepository.recordDataPoint(_obdData.value, _vehicleSpeed.value) }
         }
 
         pollCycleCount = (pollCycleCount + 1) % 150
@@ -1799,7 +1799,13 @@ class OBDRepository @Inject constructor(
                 lastObdSpeedKph = parsed
                 lastObdSpeedCapturedAtMs = capturedAt
                 refreshVehicleSpeedSelection()
-                sessionRepository.recordSpeedSample(parsed, capturedAt)
+                _vehicleSpeed.value?.let { selected ->
+                    sessionRepository.recordSpeedSample(
+                        selected.speedKph,
+                        selected.capturedAtMs,
+                        selected.source.name,
+                    )
+                }
             } else if (pid == ELM327Protocol.PID.SPEED) {
                 lastObdSpeedKph = null
                 lastObdSpeedCapturedAtMs = null
