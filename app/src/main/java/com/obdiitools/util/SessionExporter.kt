@@ -122,12 +122,15 @@ object SessionExporter {
             "mazda_selected_gear", "mazda_transmission_temp_c",
             "mazda_front_left_wheel_speed_kph", "mazda_front_right_wheel_speed_kph",
             "mazda_rear_left_wheel_speed_kph", "mazda_rear_right_wheel_speed_kph",
+            "mazda_wheel_speed_count", "mazda_wheel_speed_mean_kph",
+            "mazda_wheel_speed_spread_kph",
         )
         columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
         if (options.includeGps) columns += listOf(
             "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph",
             "gps_timestamp_ms", "obd_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
-            "speed_calibration_pair_eligible", "gps_bearing_deg", "gps_bearing_accuracy_deg",
+            "speed_calibration_pair_eligible", "gps_minus_obd_speed_kph",
+            "gps_bearing_deg", "gps_bearing_accuracy_deg",
         )
         columns += listOf(
             "cvt_timestamp_ms", "accelerometer_timestamp_ms", "linear_accel_x_mps2",
@@ -168,14 +171,28 @@ object SessionExporter {
                 pt.cvtSecondaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
                 pt.cvtTargetSecondaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
             )
-            if (options.includeMazdaTcmTelemetry) row += listOf(
-                pt.mazdaSelectedGear.orEmpty(),
-                pt.mazdaTransmissionTempC?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
-                pt.mazdaFrontLeftWheelSpeedKph?.toString().orEmpty(),
-                pt.mazdaFrontRightWheelSpeedKph?.toString().orEmpty(),
-                pt.mazdaRearLeftWheelSpeedKph?.toString().orEmpty(),
-                pt.mazdaRearRightWheelSpeedKph?.toString().orEmpty(),
-            )
+            if (options.includeMazdaTcmTelemetry) {
+                val wheelSpeeds = listOfNotNull(
+                    pt.mazdaFrontLeftWheelSpeedKph,
+                    pt.mazdaFrontRightWheelSpeedKph,
+                    pt.mazdaRearLeftWheelSpeedKph,
+                    pt.mazdaRearRightWheelSpeedKph,
+                ).map { it.toDouble() }
+                val wheelMean = wheelSpeeds.takeIf { it.isNotEmpty() }?.average()
+                val wheelSpread = wheelSpeeds.takeIf { it.size >= 2 }
+                    ?.let { it.maxOrNull()!! - it.minOrNull()!! }
+                row += listOf(
+                    pt.mazdaSelectedGear.orEmpty(),
+                    pt.mazdaTransmissionTempC?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                    pt.mazdaFrontLeftWheelSpeedKph?.toString().orEmpty(),
+                    pt.mazdaFrontRightWheelSpeedKph?.toString().orEmpty(),
+                    pt.mazdaRearLeftWheelSpeedKph?.toString().orEmpty(),
+                    pt.mazdaRearRightWheelSpeedKph?.toString().orEmpty(),
+                    wheelSpeeds.size.toString(),
+                    wheelMean?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                    wheelSpread?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                )
+            }
             row += listOf(
                 pt.diagnosticEventType?.let(::csvSafeCell).orEmpty(),
                 pt.diagnosticEventDetail?.let(::csvSafeCell).orEmpty(),
@@ -190,6 +207,11 @@ object SessionExporter {
                 pt.gpsSpeedAccuracyMps?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 if (pt.gpsTimestampMs != null && pt.obdTimestampMs != null) (pt.gpsTimestampMs - pt.obdTimestampMs).toString() else "",
                 SpeedCalibrationAnalyzer.isEligiblePair(pt).toString(),
+                if (pt.gpsSpeedKph != null && pt.speedKph != null &&
+                    pt.gpsTimestampMs != null && pt.obdTimestampMs != null &&
+                    kotlin.math.abs(pt.gpsTimestampMs - pt.obdTimestampMs) <= 300L &&
+                    SpeedCalibrationAnalyzer.isEligiblePair(pt))
+                    "%.2f".format(Locale.US, pt.gpsSpeedKph - pt.speedKph) else "",
                 pt.gpsBearingDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 pt.gpsBearingAccuracyDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
             )
