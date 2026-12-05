@@ -68,6 +68,9 @@ class MainViewModel @Inject constructor(
     val mazdaCx5DashboardData: StateFlow<MazdaCx5DashboardData?> = repository.mazdaCx5DashboardData
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    val vehicleSpeed: StateFlow<com.obdiitools.obd.VehicleSpeedReading?> = repository.vehicleSpeed
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val livePidValues: StateFlow<Map<String, Float>> = repository.livePidValues
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
