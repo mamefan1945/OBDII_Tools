@@ -30,7 +30,7 @@ data class VehicleSpeedReading(
  */
 object VehicleSpeedResolver {
     const val MAX_WHEEL_SAMPLE_AGE_MS = 1_500L
-    const val MAX_WHEEL_TIMESTAMP_SPAN_MS = 1_500L
+    const val MAX_WHEEL_TIMESTAMP_SPAN_MS = 1_250L
     const val MAX_WHEEL_DEVIATION_FROM_MEDIAN_KPH = 8
     const val MAX_WHEEL_SPREAD_KPH = 12
     const val MAX_OBD_SAMPLE_AGE_MS = 3_000L
