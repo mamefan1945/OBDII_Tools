@@ -46,16 +46,24 @@ class SpeedCalibrationAnalyzerTest {
         assertEquals(100.0 / 96.0, result.factor!!, 0.000001)
     }
 
-    @Test fun rejectsWindowsWhenGpsOrObdSpeedIsUnstable() {
-        val points = (0..13).map { index ->
-            when (index) {
-                5 -> point(index * 1_000L, gps = 104f)
-                else -> point(index * 1_000L)
-            }
+    @Test fun findsStableWindowAfterAnEarlierTransientSpeedFluctuation() {
+        // A single early GPS spike invalidates windows beginning before t=6s,
+        // but must not prevent a later complete stable 10-second interval.
+        val points = (0..20).map { index ->
+            if (index == 5) point(index * 1_000L, gps = 104f)
+            else point(index * 1_000L)
         }
         val result = SpeedCalibrationAnalyzer.analyze(points)
-        assertEquals(0, result.completedWindows)
-        assertNull(result.factor)
+        assertEquals(1, result.completedWindows)
+        assertEquals(100.0 / 96.0, result.factor!!, 0.000001)
+        assertEquals(11, result.sampleCount)
+    }
+
+    @Test fun evaluatesOverlappingCandidateStartsWithoutDoubleCountingStableCruise() {
+        val points = (0..22).map { point(it * 1_000L) }
+        val result = SpeedCalibrationAnalyzer.analyze(points)
+        assertEquals(2, result.completedWindows)
+        assertEquals(22, result.sampleCount)
     }
 
     @Test fun rejectsInterpolationAcrossLargeObdGaps() {
