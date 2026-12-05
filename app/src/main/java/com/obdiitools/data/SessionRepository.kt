@@ -41,6 +41,7 @@ class SessionRepository @Inject constructor(
     private var totalDistanceKm: Float = 0f
     private var totalFuelLitres: Float = 0f
     private var lastCvtPointMs: Long = 0L
+    private var lastDedicatedSpeedSampleMs: Long = 0L
 
     private companion object {
         const val SESSION_POINT_MATCH_WINDOW_MS = 750L
@@ -98,6 +99,7 @@ class SessionRepository @Inject constructor(
         totalDistanceKm = 0f
         totalFuelLitres = 0f
         lastCvtPointMs = 0L
+        lastDedicatedSpeedSampleMs = 0L
         _sessionFuelLitres.value = 0f
         gpsCollectionJob?.cancel()
         gpsCollectionJob = gpsScope.launch {
@@ -156,6 +158,21 @@ class SessionRepository @Inject constructor(
             }
         }
         id
+    }
+
+    /** Store each independently polled OBD speed with its actual acquisition time. */
+    suspend fun recordSpeedSample(speedKph: Int, capturedAtMs: Long = System.currentTimeMillis()) = mutex.withLock {
+        val sessionId = currentSessionId ?: return@withLock
+        if (speedKph < 0 || capturedAtMs - lastDedicatedSpeedSampleMs < 650L) return@withLock
+        lastDedicatedSpeedSampleMs = capturedAtMs
+        dao.insertDataPoint(
+            SessionDataPoint(
+                sessionId = sessionId,
+                timestampMs = capturedAtMs,
+                obdTimestampMs = capturedAtMs,
+                speedKph = speedKph,
+            )
+        )
     }
 
     suspend fun recordDataPoint(data: OBDData) = mutex.withLock {

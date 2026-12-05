@@ -81,11 +81,15 @@ object SessionExporter {
             SpeedCalibrationAnalyzer.analyze(points)
         } else null
         if (calibration != null) {
-            sb.appendLine("# Speed calibration method,Car Scanner V2-compatible diagnostic capture")
-            sb.appendLine("# Speed calibration minimum GPS speed,80 km/h")
-            sb.appendLine("# Speed calibration max GPS/OBD timestamp difference,<300 ms")
-            sb.appendLine("# Speed calibration stability,successive GPS within 1 km/h and OBD within 1 km/h of first OBD sample")
+            sb.appendLine("# Speed calibration method,independent GPS/OBD streams with bounded linear interpolation")
+            sb.appendLine("# Speed calibration minimum GPS speed,20 km/h")
+            sb.appendLine("# Speed calibration maximum OBD bracket distance,1500 ms on each side")
+            sb.appendLine("# Speed calibration maximum GPS speed accuracy,2.5 m/s when provided")
+            sb.appendLine("# Speed calibration stability,GPS and interpolated OBD speed range each <=2.5 km/h")
             sb.appendLine("# Speed calibration target duration,10 sec")
+            sb.appendLine("# Speed calibration minimum samples per window,8")
+            sb.appendLine("# Speed calibration correction aggregation,median of qualifying window factors")
+            sb.appendLine("# Speed calibration aligned GPS samples,${calibration.interpolatedSampleCount}")
             sb.appendLine("# Speed calibration qualifying windows,${calibration.completedWindows}")
             calibration.factor?.let { factor ->
                 sb.appendLine("# Proposed speed correction factor,${"%.6f".format(Locale.US, factor)}")

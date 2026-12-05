@@ -219,6 +219,8 @@ class OBDRepository @Inject constructor(
     @Volatile private var pollingPaused = false
     private val pollingPauseCount = AtomicInteger(0)
     @Volatile private var pollCycleCount = 0
+    private var slowPidCursor = 0
+    private var lastAmbientTempDiagnosticAtMs = 0L
     @Volatile private var multiPidCapable: Boolean? = null
     @Volatile private var cachedThresholds = AlertThresholds()
 
@@ -1371,28 +1373,23 @@ class OBDRepository @Inject constructor(
         // --- Mazda CX-5 TCM data (serialized with all other adapter I/O) ---
         pollMazdaCx5Transmission(conn)
 
-        // --- Slow PIDs every 5th cycle (~1 Hz) ---
+        // Spread slow standard PIDs across cycles rather than issuing a long
+        // burst every fifth cycle. That burst starved the next speed request.
+        val slowPids = filterPids(ELM327Protocol.SLOW_PIDS)
+        if (slowPids.isNotEmpty() && !pollingPaused) {
+            val batchSize = minOf(2, slowPids.size)
+            val batch = (0 until batchSize).map { offset ->
+                slowPids[(slowPidCursor + offset) % slowPids.size]
+            }
+            slowPidCursor = (slowPidCursor + batchSize) % slowPids.size
+            pollSequential(conn, batch)
+        }
+
+        // Learned and custom PID probes remain lower priority and rate-limited.
         if (pollCycleCount % 5 == 0) {
-            if (pollingPaused) return
-            val slowPids = filterPids(ELM327Protocol.SLOW_PIDS)
-            slowPids.chunked(6).forEach { chunk ->
-                if (pollingPaused) return
-                pollSequential(conn, chunk)
-            }
-
-            // Poll additional sensors from the learned capability set. The
-            // scheduler bounds work per pass, prioritizes responsive groups, and
-            // uses overdue-time fairness so low-priority sensors cannot starve.
-            if (supported.isNotEmpty() && !pollingPaused) {
-                pollAdaptivePids(conn, supported)
-            }
-
-            // Poll custom PIDs
+            if (supported.isNotEmpty() && !pollingPaused) pollAdaptivePids(conn, supported)
             val customPids = customPidRepository.customPids.first()
-            if (customPids.isNotEmpty() && !pollingPaused) {
-                pollCustomPids(conn, customPids)
-            }
-
+            if (customPids.isNotEmpty() && !pollingPaused) pollCustomPids(conn, customPids)
             checkAlerts()
         }
 
@@ -1732,6 +1729,21 @@ class OBDRepository @Inject constructor(
             val parsed = ELM327Protocol.parseResponse(pid, raw)
             if (pid == ELM327Protocol.PID.MAF || pid == ELM327Protocol.PID.FUEL_LEVEL) {
                 recordFuelPollDiagnostic(pid, "SEQUENTIAL", raw, parsed, true)
+            }
+            if (pid == ELM327Protocol.PID.SPEED && parsed is Int) {
+                sessionRepository.recordSpeedSample(parsed, System.currentTimeMillis())
+            }
+            if (pid == ELM327Protocol.PID.AMBIENT_TEMP) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastAmbientTempDiagnosticAtMs >= 30_000L) {
+                    lastAmbientTempDiagnosticAtMs = now
+                    val celsius = parsed as? Int
+                    val fahrenheit = celsius?.let { it * 9.0 / 5.0 + 32.0 }
+                    sessionRepository.recordDiagnosticEvent(
+                        "AMBIENT_TEMP_PID_SAMPLE",
+                        "PID=0146 raw=${raw.ifBlank { "<empty>" }.take(100)} parsed_c=${celsius ?: "null"} parsed_f=${fahrenheit?.let { "%.1f".format(java.util.Locale.US, it) } ?: "null"}"
+                    )
+                }
             }
             applyPidValues(mapOf(pid to parsed))
         }
