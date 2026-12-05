@@ -1,5 +1,7 @@
 package com.obdiitools.obd
 
+import kotlin.math.roundToInt
+
 enum class VehicleSpeedSource(val label: String) {
     MAZDA_DSC_WHEEL_AVERAGE("MAZDA DSC WHEEL AVG"),
     OBD_PID_0D("OBD PID 0D"),
@@ -68,7 +70,7 @@ object VehicleSpeedResolver {
                         val spread = max - min
                         if (spread <= MAX_WHEEL_SPREAD_KPH) {
                             return VehicleSpeedReading(
-                                speedKph = inliers.map { it.speedKph }.average().toInt(),
+                                speedKph = inliers.map { it.speedKph }.average().roundToInt(),
                                 source = VehicleSpeedSource.MAZDA_DSC_WHEEL_AVERAGE,
                                 capturedAtMs = inliers.maxOf { it.capturedAtMs },
                                 contributingWheelCount = inliers.size,
