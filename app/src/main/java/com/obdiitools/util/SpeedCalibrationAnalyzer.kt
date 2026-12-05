@@ -12,6 +12,7 @@ object SpeedCalibrationAnalyzer {
     const val MAX_GPS_SPEED_ACCURACY_MPS = 2.5f
     const val MAX_SPEED_RANGE_KPH = 2.5f
     const val TARGET_WINDOW_MS = 10_000L
+    const val MAX_ALIGNED_SAMPLE_GAP_MS = 2_500L
     const val MINIMUM_WINDOW_SAMPLES = 8
 
     data class Result(
@@ -64,32 +65,43 @@ object SpeedCalibrationAnalyzer {
         }
         if (aligned.size < MINIMUM_WINDOW_SAMPLES) return emptyResult(aligned.size)
 
+        // Test every possible start. The former greedy candidate could be poisoned by
+        // one early speed fluctuation and discard a later, genuinely stable interval.
+        // Accepted windows are non-overlapping so a long cruise is not over-weighted.
         val windows = mutableListOf<List<AlignedSample>>()
-        var candidate = mutableListOf<AlignedSample>()
-        for (sample in aligned) {
-            if (candidate.isEmpty()) {
-                candidate.add(sample)
+        var startIndex = 0
+        while (startIndex < aligned.size - MINIMUM_WINDOW_SAMPLES + 1) {
+            val startTime = aligned[startIndex].timeMs
+            var endIndex = startIndex + 1
+            var reachedDuration = false
+            var brokenByGap = false
+            while (endIndex < aligned.size) {
+                val previous = aligned[endIndex - 1]
+                val current = aligned[endIndex]
+                if (current.timeMs - previous.timeMs > MAX_ALIGNED_SAMPLE_GAP_MS) {
+                    brokenByGap = true
+                    break
+                }
+                if (current.timeMs - startTime >= TARGET_WINDOW_MS) {
+                    reachedDuration = true
+                    break
+                }
+                endIndex++
+            }
+
+            if (!reachedDuration) {
+                startIndex++
                 continue
             }
-            val first = candidate.first()
-            if (sample.timeMs - candidate.last().timeMs > 2_500L ||
-                sample.timeMs - first.timeMs > TARGET_WINDOW_MS + 2_000L) {
-                candidate = mutableListOf(sample)
-                continue
-            }
-            val gpsMin = min(candidate.minOf { it.gpsKph }, sample.gpsKph)
-            val gpsMax = max(candidate.maxOf { it.gpsKph }, sample.gpsKph)
-            val obdMin = min(candidate.minOf { it.obdKph }, sample.obdKph)
-            val obdMax = max(candidate.maxOf { it.obdKph }, sample.obdKph)
-            if (gpsMax - gpsMin > MAX_SPEED_RANGE_KPH ||
-                obdMax - obdMin > MAX_SPEED_RANGE_KPH) {
-                candidate = mutableListOf(sample)
-                continue
-            }
-            candidate.add(sample)
-            if (sample.timeMs - first.timeMs >= TARGET_WINDOW_MS) {
-                if (candidate.size >= MINIMUM_WINDOW_SAMPLES) windows.add(candidate.toList())
-                candidate.clear()
+            val candidate = aligned.subList(startIndex, endIndex + 1)
+            val gpsRange = candidate.maxOf { it.gpsKph } - candidate.minOf { it.gpsKph }
+            val obdRange = candidate.maxOf { it.obdKph } - candidate.minOf { it.obdKph }
+            if (!brokenByGap && candidate.size >= MINIMUM_WINDOW_SAMPLES &&
+                gpsRange <= MAX_SPEED_RANGE_KPH && obdRange <= MAX_SPEED_RANGE_KPH) {
+                windows.add(candidate.toList())
+                startIndex = endIndex + 1
+            } else {
+                startIndex++
             }
         }
 
