@@ -114,6 +114,24 @@ object ELM327Protocol {
         else -> 1
     }
 
+    /**
+     * Selects the positive response for one Mode 01 PID from all ELM response
+     * lines. Functional requests can produce status/negative lines alongside
+     * ECU data; callers must not let an earlier NODATA line hide a later 41xx
+     * response. Any CAN header or ELM frame index is stripped by locating the
+     * exact positive service/PID prefix.
+     */
+    fun findPositiveMode01Response(pid: String, rawLines: List<String>): String? {
+        val normalizedPid = pid.uppercase()
+        if (!normalizedPid.matches(Regex("^01[0-9A-F]{2}$"))) return null
+        val prefix = "41" + normalizedPid.takeLast(2)
+        return rawLines.firstNotNullOfOrNull { raw ->
+            val compact = raw.filterNot { it.isWhitespace() }.uppercase()
+            val start = compact.indexOf(prefix)
+            if (start >= 0) compact.substring(start) else null
+        }
+    }
+
     fun parseResponse(pid: String, rawResponse: String): Any? {
         val cleaned = rawResponse
             .replace("\r", "")
