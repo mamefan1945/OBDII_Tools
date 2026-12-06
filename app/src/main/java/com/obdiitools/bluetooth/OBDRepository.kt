@@ -361,7 +361,7 @@ class OBDRepository @Inject constructor(
                     results += "1081" to closeRaw
                 }
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
             results
@@ -392,7 +392,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
             results
@@ -438,7 +438,7 @@ class OBDRepository @Inject constructor(
                     results += "1081" to closeRaw
                 }
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
             results
@@ -462,7 +462,7 @@ class OBDRepository @Inject constructor(
                 // frame-index prefixes and validates the assembled DID payload.
                 lines.joinToString("\n")
             } finally {
-                if (header != null) withContext(NonCancellable) { runCatching { tx.restoreStandardObdAdapterState() } }
+                if (header != null) withContext(NonCancellable) { runCatching { tx.restoreFunctionalObdAdapterState() } }
             }
         }
     }
@@ -505,7 +505,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
             hits
@@ -529,7 +529,7 @@ class OBDRepository @Inject constructor(
                 tx.queryLines("21${identifier.uppercase()}", 1800).joinToString(" | ")
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -575,7 +575,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
             rows
@@ -673,12 +673,12 @@ class OBDRepository @Inject constructor(
     }
 
     /**
-     * Reset temporary Nissan physical addressing, receive filtering, and manual
+     * Reset temporary physical addressing, receive filtering, and manual
      * flow-control state before returning the adapter to functional OBD polling.
-     * Several Nissan probes configure ATCRA/ATFCSH/ATFCSD; restoring only ATSH
-     * leaves adapter state that can suppress responses from the next ECU.
+     * Nissan probes configure ATCRA/ATFCSH/ATFCSD; restoring only ATSH leaves
+     * adapter state that can suppress responses from the next ECU.
      */
-    private suspend fun OBDConnection.restoreStandardObdAdapterState() {
+    private suspend fun OBDConnection.restoreFunctionalObdAdapterState() {
         runCatching { query("ATCRA", 300) }
         runCatching { query("ATFCSM0", 300) }
         runCatching { query("ATNL", 300) }
@@ -838,7 +838,7 @@ class OBDRepository @Inject constructor(
                 )
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { restoreStandardObdAdapterState() }
+                    runCatching { restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -936,7 +936,7 @@ class OBDRepository @Inject constructor(
                 tx.queryLines(command, 1200).joinToString("\n")
             } finally {
                 withContext(NonCancellable) {
-                    runCatching { tx.restoreStandardObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -2095,7 +2095,7 @@ class OBDRepository @Inject constructor(
                     }
                 }
             } finally {
-                withContext(NonCancellable + Dispatchers.IO) { runCatching { tx.restoreStandardObdAdapterState() } }
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { tx.restoreFunctionalObdAdapterState() } }
             }
         }
         onProgress(total, total)
