@@ -1799,14 +1799,38 @@ class OBDRepository @Inject constructor(
         }
         for (pid in missingOrMalformed) {
             if (pollingPaused) return
-            val raw = conn.query(pid)
-            val parsed = ELM327Protocol.parseResponse(pid, raw)
-            if (pid == ELM327Protocol.PID.MAF || pid == ELM327Protocol.PID.FUEL_LEVEL) {
+            val timeoutMs = if (isFuelDiagnosticPid(pid)) 1200L else 500L
+            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs)
+            if (isFuelDiagnosticPid(pid)) {
                 recordFuelPollDiagnostic(pid, "INDIVIDUAL_RETRY", raw, parsed, true)
             }
             resolved[pid] = parsed
         }
         applyPidValues(resolved)
+    }
+
+    private fun isFuelDiagnosticPid(pid: String): Boolean =
+        pid == ELM327Protocol.PID.MAF || pid == ELM327Protocol.PID.FUEL_LEVEL
+
+    /**
+     * For MAF and fuel level, inspect every ELM response line and select the
+     * matching 41xx response. The single-line query helper can return an earlier
+     * status/NODATA line even when another ECU response is present in the same
+     * functional-request result.
+     */
+    private suspend fun queryPolledPid(
+        conn: OBDConnection,
+        pid: String,
+        timeoutMs: Long,
+    ): Pair<String, Any?> {
+        if (!isFuelDiagnosticPid(pid)) {
+            val raw = conn.query(pid, timeoutMs)
+            return raw to ELM327Protocol.parseResponse(pid, raw)
+        }
+        val lines = conn.queryLines(pid, timeoutMs)
+        val positive = ELM327Protocol.findPositiveMode01Response(pid, lines)
+        val raw = positive ?: lines.joinToString(" | ")
+        return raw to ELM327Protocol.parseResponse(pid, raw)
     }
 
     private suspend fun pollSequential(conn: OBDConnection, pids: List<String>) {
@@ -1816,9 +1840,8 @@ class OBDRepository @Inject constructor(
             // validation for the two PIDs that were failing in normal polling.
             val timeoutMs = if (pid == ELM327Protocol.PID.MAF ||
                 pid == ELM327Protocol.PID.FUEL_LEVEL) 1200L else 1000L
-            val raw = conn.query(pid, timeoutMs)
-            val parsed = ELM327Protocol.parseResponse(pid, raw)
-            if (pid == ELM327Protocol.PID.MAF || pid == ELM327Protocol.PID.FUEL_LEVEL) {
+            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs)
+            if (isFuelDiagnosticPid(pid)) {
                 recordFuelPollDiagnostic(pid, "SEQUENTIAL", raw, parsed, true)
             }
             if (pid == ELM327Protocol.PID.SPEED && parsed is Int) {
