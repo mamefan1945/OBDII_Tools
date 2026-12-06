@@ -361,10 +361,7 @@ class OBDRepository @Inject constructor(
                     results += "1081" to closeRaw
                 }
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATCRA", 300) }
-                    runCatching { tx.query("ATFCSM0", 300) }
-                    runCatching { tx.query("ATNL", 300) }
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
             results
@@ -395,10 +392,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATCRA", 300) }
-                    runCatching { tx.query("ATFCSM0", 300) }
-                    runCatching { tx.query("ATNL", 300) }
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
             results
@@ -444,10 +438,7 @@ class OBDRepository @Inject constructor(
                     results += "1081" to closeRaw
                 }
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATCRA", 300) }
-                    runCatching { tx.query("ATFCSM0", 300) }
-                    runCatching { tx.query("ATNL", 300) }
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
             results
@@ -471,7 +462,7 @@ class OBDRepository @Inject constructor(
                 // frame-index prefixes and validates the assembled DID payload.
                 lines.joinToString("\n")
             } finally {
-                if (header != null) withContext(NonCancellable) { runCatching { tx.query("ATSH 7DF", 300) } }
+                if (header != null) withContext(NonCancellable) { runCatching { tx.restoreStandardObdAdapterState() } }
             }
         }
     }
@@ -514,7 +505,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
             hits
@@ -538,7 +529,7 @@ class OBDRepository @Inject constructor(
                 tx.queryLines("21${identifier.uppercase()}", 1800).joinToString(" | ")
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
         }
@@ -584,7 +575,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
             rows
@@ -679,6 +670,23 @@ class OBDRepository @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * Reset temporary Nissan physical addressing, receive filtering, and manual
+     * flow-control state before returning the adapter to functional OBD polling.
+     * Several Nissan probes configure ATCRA/ATFCSH/ATFCSD; restoring only ATSH
+     * leaves adapter state that can suppress responses from the next ECU.
+     */
+    private suspend fun OBDConnection.restoreStandardObdAdapterState() {
+        runCatching { query("ATCRA", 300) }
+        runCatching { query("ATFCSM0", 300) }
+        runCatching { query("ATNL", 300) }
+        runCatching { query("ATSH 7DF", 300) }
+        runCatching { query("ATSP0", 600) }
+        runCatching { query("ATCAF1", 300) }
+        runCatching { query("ATH0", 300) }
+        runCatching { query("ATS0", 300) }
     }
 
     private fun summarizeDiagnosticResponse(lines: List<String>): String {
@@ -776,24 +784,36 @@ class OBDRepository @Inject constructor(
         }
         val conn = connection ?: return com.obdiitools.obd.NissanCvt7PollResult(null, "", "Adapter disconnected.")
         return conn.withTransaction {
+            var sessionResponse = emptyList<String>()
+            var statusResponse = emptyList<String>()
             var response = emptyList<String>()
             try {
                 query("ATE0", 300)
                 query("ATAL", 300)
                 query("ATH0", 300)
                 query("ATS0", 300)
+
+                // A prior Deep Scan may have left a physical response filter or
+                // custom flow-control settings active. Explicitly clear them
+                // before selecting the CVT7 controller and its response ID.
+                query("ATCRA", 300)
+                query("ATFCSM0", 300)
+                query("ATNL", 300)
                 query("ATST32", 300)
                 query("ATSW00", 300)
                 query("ATSP6", 600)
                 query("ATCAF1", 300)
                 query("ATSH ${ecuAddress.uppercase()}", 400)
+                query("ATCRA 7E9", 300)
                 query("ATST32", 300)
 
-                // Follow the CVTz50 sequence: enter session, wait for the
-                // adapter prompt, then attempt the read-only 2101 request. The
-                // session response is diagnostic only; the complete 6101 payload
-                // remains the acceptance criterion.
-                val sessionResponse = queryLines("10C0", 1500)
+                // Follow the verified CVT7 request order: enter the enhanced
+                // session, read the supported 2103 status identifier, then
+                // request the complete multi-frame 2101 live-data block.
+                // 17FF00 is intentionally omitted: prior Sentra captures showed
+                // NRC 11, so it is not a required/accepted request on this TCM.
+                sessionResponse = queryLines("10C0", 1500)
+                statusResponse = queryLines("2103", 1800)
                 response = queryLines("2101", 8000)
                 val sample = com.obdiitools.obd.NissanCvt7Protocol.parseLiveData(response)
                 val sessionStatus = if (com.obdiitools.obd.NissanCvt7Protocol.hasPositiveResponse(sessionResponse, "50C0")) {
@@ -801,29 +821,24 @@ class OBDRepository @Inject constructor(
                 } else {
                     "10C0 response did not include 50C0"
                 }
-                val status = if (sample != null) "2101 decoded OK ($sessionStatus)." else
+                val statusSummary = statusResponse.joinToString(" | ").ifBlank { "(empty)" }.take(160)
+                val status = if (sample != null) "2101 decoded OK ($sessionStatus; 2103: $statusSummary)." else
                     com.obdiitools.obd.NissanCvt7Protocol.diagnoseLiveData(response)
                 com.obdiitools.obd.NissanCvt7PollResult(
                     sample = sample,
-                    rawResponse = "10C0: ${sessionResponse.joinToString(" | ").take(300)}  ||  2101: ${response.joinToString(" | ").take(600)}",
+                    rawResponse = "10C0: ${sessionResponse.joinToString(" | ").take(220)}  ||  2103: ${statusSummary}  ||  2101: ${response.joinToString(" | ").take(600)}",
                     parseStatus = status,
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 com.obdiitools.obd.NissanCvt7PollResult(
                     sample = null,
-                    rawResponse = response.joinToString(" | ").take(900),
+                    rawResponse = "10C0: ${sessionResponse.joinToString(" | ").take(180)} || 2103: ${statusResponse.joinToString(" | ").take(180)} || 2101: ${response.joinToString(" | ").take(500)}",
                     parseStatus = "Request exception: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}",
                 )
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    // Restore standard functional OBD-II adapter state before
-                    // the dashboard poller acquires the serialized connection.
-                    runCatching { query("ATSH 7DF", 400) }
-                    runCatching { query("ATSP0", 600) }
-                    runCatching { query("ATCAF1", 300) }
-                    runCatching { query("ATH0", 300) }
-                    runCatching { query("ATS0", 300) }
+                    runCatching { restoreStandardObdAdapterState() }
                 }
             }
         }
@@ -921,7 +936,7 @@ class OBDRepository @Inject constructor(
                 tx.queryLines(command, 1200).joinToString("\n")
             } finally {
                 withContext(NonCancellable) {
-                    runCatching { tx.query("ATSH 7DF", 300) }
+                    runCatching { tx.restoreStandardObdAdapterState() }
                 }
             }
         }
@@ -2080,7 +2095,7 @@ class OBDRepository @Inject constructor(
                     }
                 }
             } finally {
-                withContext(NonCancellable + Dispatchers.IO) { runCatching { tx.query("ATSH 7DF", 300) } }
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { tx.restoreStandardObdAdapterState() } }
             }
         }
         onProgress(total, total)
