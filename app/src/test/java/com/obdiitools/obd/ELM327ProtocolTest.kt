@@ -6,6 +6,28 @@ import org.junit.Test
 class ELM327ProtocolTest {
 
     @Test
+    fun positiveMode01ResponseSkipsEarlierStatusLinesAndExtractsPayload() {
+        val maf = ELM327Protocol.findPositiveMode01Response(
+            "0110",
+            listOf("NODATA", "7E8044110015D"),
+        )
+        assertEquals("4110015D", maf)
+        assertEquals(3.49f, ELM327Protocol.parseResponse("0110", maf!! ) as Float, 0.001f)
+
+        val fuel = ELM327Protocol.findPositiveMode01Response(
+            "012F",
+            listOf("SEARCHING...", "412FD6"),
+        )
+        assertEquals("412FD6", fuel)
+        assertEquals(83.92157f, ELM327Protocol.parseResponse("012F", fuel!!) as Float, 0.001f)
+    }
+
+    @Test
+    fun positiveMode01ResponseReturnsNullWhenNoMatchingPidWasReturned() {
+        assertEquals(null, ELM327Protocol.findPositiveMode01Response("0110", listOf("NODATA", "410C1AF8")))
+    }
+
+    @Test
     fun parsesCompactMultiPidLines() {
         val values = ELM327Protocol.parseMultiPidResponse(
             listOf("410C1AF8", "410D32", "41111A")
