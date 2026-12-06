@@ -522,6 +522,8 @@ class DeepScanViewModel @Inject constructor(
                         discoverNissanKnownMode21Responses()
                         while (scanJob?.isActive == true) delay(100)
                         if (!isActive) return@launch
+                        discoverNissanAbsMode21Identifiers(results.toList())
+                        if (!isActive) return@launch
                         discoverNissanCvtMode22SpeedCandidates()
                         while (scanJob?.isActive == true) delay(100)
                         if (!isActive) return@launch
@@ -814,6 +816,64 @@ class DeepScanViewModel @Inject constructor(
                     repository.resumePolling()
                 }
             }
+        }
+    }
+
+    /**
+     * Run the complete read-only Mode 21 identifier sweep only on Nissan ABS /
+     * stability controllers whose own F187 or 2183 identity read was positive.
+     * This avoids sending 256 requests to an address that merely appeared in a
+     * cross-model address catalogue. Every response, including NRC/no-response,
+     * is retained in the next session export for later signal research.
+     */
+    private suspend fun discoverNissanAbsMode21Identifiers(results: List<EcuResult>) {
+        val candidates = listOf("740", "73F")
+        val confirmedAddresses = candidates.filter { address ->
+            val ecu = results.firstOrNull { it.address.equals(address, ignoreCase = true) }
+            ecu != null && (
+                ecu.ecuPartNumber != null ||
+                    ecu.nissanProbeResults.any { probe ->
+                        probe.command == "2183" &&
+                            probe.rawResponse.replace(Regex("[^0-9A-Fa-f]"), "")
+                                .uppercase().contains("6183")
+                    }
+                )
+        }
+        if (confirmedAddresses.isEmpty()) {
+            _scanState.value = _scanState.value.copy(
+                phase = "Nissan ABS/stability identification finished — no chassis controller confirmed for Mode 21 sweep",
+            )
+            return
+        }
+
+        repository.pausePolling()
+        try {
+            confirmedAddresses.forEach { address ->
+                if (!kotlin.coroutines.coroutineContext.isActive) {
+                    throw CancellationException("Nissan ABS Mode 21 sweep cancelled")
+                }
+                val rows = repository.probeNissanLocalIdentifiers(address) { done, total ->
+                    _scanState.value = _scanState.value.copy(
+                        phase = "Nissan ABS/stability Mode 21 — 0x" + address + " (" + done + "/" + total + ")",
+                        progress = done to total,
+                    )
+                }
+                rows.forEach { row ->
+                    val fields = row.split(" | ", limit = 3)
+                    val command = fields.getOrNull(0).orEmpty()
+                    val status = fields.getOrNull(1).orEmpty()
+                    val raw = fields.getOrNull(2).orEmpty()
+                    sessionRepository.recordDiagnosticPayload(
+                        "NISSAN_ABS_MODE21_RAW",
+                        "request_ecu=0x" + address + "; command=" + command +
+                            "; status=" + status + "; captured_at_ms=" + System.currentTimeMillis(),
+                        raw,
+                    )
+                }
+            }
+        } finally {
+            _scanState.value = _scanState.value.copy(progress = null)
+            repository.resumePolling()
         }
     }
 
