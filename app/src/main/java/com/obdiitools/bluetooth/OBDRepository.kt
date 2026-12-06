@@ -994,13 +994,36 @@ class OBDRepository @Inject constructor(
             try {
                 query("ATSH $address", 300)
                 suspend fun readAttempt(attempt: Int): Any? {
-                    val raw = try { query(command, 1200) } catch (e: Exception) {
-                        if (diagnosticLabel != null) recordFuelProbeDiagnostic(diagnosticLabel + " PID=" + command + " attempt=" + attempt + " raw=<exception> parsed=null plausible=false error=" + e.message.orEmpty().take(120))
+                    val rawLines: List<String>
+                    val raw: String
+                    try {
+                        rawLines = queryLines(command, 1200)
+                        // Match query()'s existing first-useful-line behavior so
+                        // this remains a diagnostic-only change to the probe.
+                        raw = rawLines.firstOrNull { line ->
+                            val normalized = line.filterNot { it.isWhitespace() }.uppercase()
+                            normalized.isNotEmpty() &&
+                                !normalized.startsWith("SEARCHING") &&
+                                !normalized.startsWith("BUSINIT") &&
+                                normalized != "OK"
+                        } ?: ""
+                    } catch (e: Exception) {
+                        if (diagnosticLabel != null) {
+                            recordFuelProbeDiagnostic(
+                                "$diagnosticLabel PID=$command command=$command timeout_ms=1200 attempt=$attempt raw_lines=<exception> selected=<none> parsed=null plausible=false error=${e.javaClass.simpleName}:${e.message.orEmpty().take(120)}"
+                            )
+                        }
                         throw e
                     }
                     val parsed = ELM327Protocol.parseResponse(command, raw)
                     val plausible = isPlausibleMode01Value(command, parsed)
-                    if (diagnosticLabel != null) recordFuelProbeDiagnostic(diagnosticLabel + " PID=" + command + " attempt=" + attempt + " raw=" + raw.ifBlank { "<empty>" }.take(220) + " parsed=" + (parsed?.toString() ?: "null") + " plausible=" + plausible)
+                    if (diagnosticLabel != null) {
+                        recordFuelProbeDiagnostic(
+                            "$diagnosticLabel PID=$command command=$command timeout_ms=1200 attempt=$attempt " +
+                                "raw_lines=${rawLines.joinToString(" | ")} selected=${raw.ifBlank { "<none>" }} " +
+                                "parsed=${parsed?.toString() ?: "null"} plausible=$plausible"
+                        )
+                    }
                     return parsed.takeIf { plausible }
                 }
                 val first = readAttempt(1)
@@ -1800,7 +1823,7 @@ class OBDRepository @Inject constructor(
         for (pid in missingOrMalformed) {
             if (pollingPaused) return
             val timeoutMs = if (isFuelDiagnosticPid(pid)) 1200L else 500L
-            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs)
+            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs, "INDIVIDUAL_RETRY")
             if (isFuelDiagnosticPid(pid)) {
                 recordFuelPollDiagnostic(pid, "INDIVIDUAL_RETRY", raw, parsed, true)
             }
@@ -1822,15 +1845,52 @@ class OBDRepository @Inject constructor(
         conn: OBDConnection,
         pid: String,
         timeoutMs: Long,
+        stage: String,
     ): Pair<String, Any?> {
         if (!isFuelDiagnosticPid(pid)) {
             val raw = conn.query(pid, timeoutMs)
             return raw to ELM327Protocol.parseResponse(pid, raw)
         }
-        val lines = conn.queryLines(pid, timeoutMs)
-        val positive = ELM327Protocol.findPositiveMode01Response(pid, lines)
-        val raw = positive ?: lines.joinToString(" | ")
-        return raw to ELM327Protocol.parseResponse(pid, raw)
+
+        var lines = emptyList<String>()
+        var selected: String? = null
+        var parsed: Any? = null
+        var error: String? = null
+        try {
+            lines = conn.queryLines(pid, timeoutMs)
+            selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
+            val raw = selected ?: lines.joinToString(" | ")
+            parsed = ELM327Protocol.parseResponse(pid, raw)
+            return raw to parsed
+        } catch (e: Exception) {
+            error = "${e.javaClass.simpleName}: ${e.message.orEmpty()}".take(180)
+            throw e
+        } finally {
+            // Preserve every adapter response line, not just the selected 41xx
+            // payload. This distinguishes no ECU response from a selection bug.
+            runCatching {
+                recordFuelPidIoTrace(pid, stage, timeoutMs, lines, selected, parsed, error)
+            }
+        }
+    }
+
+    private suspend fun recordFuelPidIoTrace(
+        pid: String,
+        stage: String,
+        timeoutMs: Long,
+        rawLines: List<String>,
+        selected: String?,
+        parsed: Any?,
+        error: String?,
+    ) {
+        val prefix = "command=$pid; stage=$stage; timeout_ms=$timeoutMs; " +
+            "line_count=${rawLines.size}; selected=${selected ?: "<none>"}; " +
+            "parsed=${parsed ?: "null"}; error=${error ?: "<none>"}; raw_lines="
+        sessionRepository.recordDiagnosticPayload(
+            fuelPidEventType(pid, "IO_TRACE"),
+            prefix,
+            rawLines.joinToString(" | "),
+        )
     }
 
     private suspend fun pollSequential(conn: OBDConnection, pids: List<String>) {
@@ -1840,7 +1900,7 @@ class OBDRepository @Inject constructor(
             // validation for the two PIDs that were failing in normal polling.
             val timeoutMs = if (pid == ELM327Protocol.PID.MAF ||
                 pid == ELM327Protocol.PID.FUEL_LEVEL) 1200L else 1000L
-            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs)
+            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs, "SEQUENTIAL")
             if (isFuelDiagnosticPid(pid)) {
                 recordFuelPollDiagnostic(pid, "SEQUENTIAL", raw, parsed, true)
             }
