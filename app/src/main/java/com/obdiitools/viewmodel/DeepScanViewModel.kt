@@ -221,9 +221,9 @@ class DeepScanViewModel @Inject constructor(
                 } catch (_: Exception) {
                     null
                 }
-                if (connectedVehicle?.make.equals("Nissan", ignoreCase = true)) {
-                    sessionRepository.clearPendingDiagnosticEvents()
-                }
+                // Each new Deep Scan owns the pending pre-session evidence queue,
+                // regardless of make. The next session receives this scan's results.
+                sessionRepository.clearPendingDiagnosticEvents()
                 repository.pausePolling()
                 _scanState.value = ScanState(
                     isScanning = true,
@@ -461,6 +461,7 @@ class DeepScanViewModel @Inject constructor(
                     _scanState.value = _scanState.value.copy(results = results.toList())
                 }
 
+                recordStandardScanEvidence(results, connectedVehicle)
                 val profileItems = results.flatMap { ecu ->
                     buildList {
                         ecu.validatedMode01Pids.forEach { pid -> add(VehicleDiscoveryItem("${ecu.address}:01:${pid.code}",pid.name,ecu.address,"Mode 01",true,"Validated (two successful reads)")) }
@@ -551,6 +552,57 @@ class DeepScanViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Preserve generic Deep Scan findings for every vehicle, not only makes
+     * with a dedicated manufacturer-specific probe.
+     */
+    private suspend fun recordStandardScanEvidence(
+        results: List<EcuResult>,
+        vehicle: com.obdiitools.data.VinInfo?,
+    ) {
+        val capturedAtMs = System.currentTimeMillis()
+        val summary = buildString {
+            appendLine("captured_at_ms=$capturedAtMs")
+            appendLine("vin=${vehicle?.vin ?: "unknown"}")
+            appendLine("make=${vehicle?.make ?: "unknown"}")
+            appendLine("model=${vehicle?.model ?: "unknown"}")
+            appendLine("year=${vehicle?.year ?: "unknown"}")
+            appendLine("responding_ecus=${results.count { it.address != "7DF" }}")
+            appendLine("total_advertised_pids=${results.sumOf { it.totalPids }}")
+            appendLine("total_validated_mode01_pids=${results.sumOf { it.validatedCount }}")
+        }
+        sessionRepository.recordDiagnosticPayload(
+            "DEEP_SCAN_SUMMARY",
+            "scope=all_vehicles; captured_at_ms=$capturedAtMs",
+            summary,
+        )
+        results.forEach { ecu ->
+            val detail = buildString {
+                appendLine("address=0x${ecu.address}")
+                appendLine("address_hint=${ecu.addressHint ?: "unverified"}")
+                appendLine("identity_status=${ecu.identityStatus ?: "unavailable"}")
+                appendLine("ecu_vin=${ecu.ecuVin ?: "unavailable"}")
+                appendLine("part_number_status=${ecu.partNumberStatus ?: "unavailable"}")
+                appendLine("part_number=${ecu.ecuPartNumber ?: "unavailable"}")
+                appendLine("raw_f187=${ecu.rawPartNumberResponse ?: "unavailable"}")
+                appendLine("mode01_advertised=${ecu.mode01Pids.joinToString(",") { it.code }}")
+                appendLine("mode01_validated=${ecu.validatedMode01Pids.joinToString(",") { it.code }}")
+                appendLine("mode09_advertised=${ecu.mode09Pids.joinToString(",") { it.code }}")
+                ecu.rawMode01Candidates.forEach { candidate ->
+                    appendLine("raw_mode01_candidate=${candidate.code}; bytes=${candidate.responseDataBytes}; response=${candidate.rawResponse}")
+                }
+                ecu.nissanProbeResults.forEach { probe ->
+                    appendLine("enhanced_probe=${probe.command}; request_ecu=0x${probe.requestAddress}; response_ecu=0x${probe.responseAddress}; raw=${probe.rawResponse}")
+                }
+            }
+            sessionRepository.recordDiagnosticPayload(
+                "DEEP_SCAN_ECU_RESULT",
+                "scope=all_vehicles; ecu=0x${ecu.address}; captured_at_ms=$capturedAtMs",
+                detail,
+            )
+        }
+    }
+
     /** Explicit, read-only Mode 22 probe for the 2016 CX-5 automatic TCM. */
     fun probeMazdaCx5Transmission() {
         if (scanJob?.isActive == true) return
@@ -572,6 +624,11 @@ class DeepScanViewModel @Inject constructor(
                     val data = MazdaCx5Protocol.parseTransmissionData(gear, temp, rawGear, rawTemp)
                     val found = data.gear != null || data.transmissionTemperatureC != null
                     val capturedAtMs = _scanState.value.mazdaProbeCapturedAtMs ?: System.currentTimeMillis()
+                    sessionRepository.recordDiagnosticPayload(
+                        "MAZDA_TCM_LIVE_RAW",
+                        "request_ecu=0x${MazdaCx5Protocol.TCM_REQUEST_ID}; captured_at_ms=$capturedAtMs",
+                        "DID ${MazdaCx5Protocol.GEAR_DID}: $rawGear\nDID ${MazdaCx5Protocol.TRANSMISSION_TEMPERATURE_DID}: $rawTemp",
+                    )
                     repository.updateMazdaCx5DashboardData(data.takeIf { found }, capturedAtMs)
                     if (found) {
                         sessionRepository.recordMazdaTcmData(data.gear, data.transmissionTemperatureC)
@@ -637,6 +694,11 @@ class DeepScanViewModel @Inject constructor(
                             parsed.errorCode == "UNK" -> "MALFORMED RESPONSE"
                             else -> "NO RESPONSE"
                         }
+                        sessionRepository.recordDiagnosticPayload(
+                            "MAZDA_TCM_DID_RAW",
+                            "request_ecu=0x${MazdaCx5Protocol.TCM_REQUEST_ID}; command=22${candidate.did}; status=$status; captured_at_ms=$capturedAt",
+                            raw,
+                        )
                         results += MazdaDidResult(
                             did = candidate.did,
                             description = candidate.description,
@@ -728,6 +790,11 @@ class DeepScanViewModel @Inject constructor(
                             capturedAtMs = capturedAt,
                         )
                         results += result
+                        sessionRepository.recordDiagnosticPayload(
+                            "MAZDA_DSC_DID_RAW",
+                            "request_ecu=0x${MazdaCx5Protocol.DSC_REQUEST_ID}; response_ecu=0x768; command=22${candidate.did}; status=$status; captured_at_ms=$capturedAt",
+                            raw,
+                        )
                         if (parsed.isSuccess) {
                             vehicleDiscoveryRepository.recordMazdaDids(listOf(VehicleDiscoveryItem(
                                 "0x760:22:${candidate.did}", candidate.description, "760",
