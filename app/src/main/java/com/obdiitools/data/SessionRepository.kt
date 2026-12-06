@@ -31,6 +31,12 @@ class SessionRepository @Inject constructor(
     private var gpsCollectionJob: Job? = null
     private var motionCollectionJob: Job? = null
     private var currentSessionId: Long? = null
+    private data class PendingDiagnosticEvent(
+        val eventType: String,
+        val detail: String?,
+        val timestampMs: Long,
+    )
+    private val pendingDiagnosticEvents = mutableListOf<PendingDiagnosticEvent>()
     private var sessionMaxRpm: Int? = null
     private var sessionMaxSpeed: Int? = null
     private var sessionMaxCoolant: Int? = null
@@ -45,6 +51,8 @@ class SessionRepository @Inject constructor(
 
     private companion object {
         const val SESSION_POINT_MATCH_WINDOW_MS = 750L
+        const val MAX_PENDING_DIAGNOSTIC_EVENTS = 512
+        const val DIAGNOSTIC_PAYLOAD_CHUNK_SIZE = 300
         const val MAX_TRIP_GPS_ACCURACY_METERS = 50f
         const val MAX_TRIP_GPS_GAP_MS = 5_000L
         const val MAX_TRIP_GPS_SEGMENT_METERS = 50.0
@@ -89,6 +97,21 @@ class SessionRepository @Inject constructor(
         )
         val id = dao.insertSession(session)
         currentSessionId = id
+        // Deep Scan can run before the user starts recording a trip. Retain its
+        // bounded diagnostic evidence and attach it to the next session export.
+        mutex.withLock {
+            pendingDiagnosticEvents.forEach { event ->
+                dao.insertDataPoint(
+                    SessionDataPoint(
+                        sessionId = id,
+                        timestampMs = event.timestampMs,
+                        diagnosticEventType = event.eventType.take(64),
+                        diagnosticEventDetail = event.detail?.take(512),
+                    )
+                )
+            }
+            pendingDiagnosticEvents.clear()
+        }
         sessionMaxRpm = null
         sessionMaxSpeed = null
         sessionMaxCoolant = null
@@ -256,8 +279,17 @@ class SessionRepository @Inject constructor(
     }
 
     suspend fun recordDiagnosticEvent(eventType: String, detail: String? = null) = mutex.withLock {
-        val sessionId = currentSessionId ?: return@withLock
         val now = System.currentTimeMillis()
+        val sessionId = currentSessionId
+        if (sessionId == null) {
+            // Keep a bounded queue so a pre-drive Deep Scan is not lost merely
+            // because session recording has not started yet.
+            if (pendingDiagnosticEvents.size >= MAX_PENDING_DIAGNOSTIC_EVENTS) {
+                pendingDiagnosticEvents.removeAt(0)
+            }
+            pendingDiagnosticEvents += PendingDiagnosticEvent(eventType, detail, now)
+            return@withLock
+        }
         dao.insertDataPoint(
             SessionDataPoint(
                 sessionId = sessionId,
@@ -266,6 +298,26 @@ class SessionRepository @Inject constructor(
                 diagnosticEventDetail = detail?.take(512),
             )
         )
+    }
+
+    /** Store a complete raw response across bounded export rows without truncation. */
+    suspend fun recordDiagnosticPayload(
+        eventType: String,
+        detailPrefix: String,
+        rawPayload: String,
+    ) {
+        val payload = rawPayload.ifBlank { "(empty response)" }
+        val chunks = payload.chunked(DIAGNOSTIC_PAYLOAD_CHUNK_SIZE)
+        chunks.forEachIndexed { index, chunk ->
+            recordDiagnosticEvent(
+                eventType,
+                detailPrefix + "; part=" + (index + 1) + "/" + chunks.size + "; raw=" + chunk,
+            )
+        }
+    }
+
+    suspend fun clearPendingDiagnosticEvents() = mutex.withLock {
+        pendingDiagnosticEvents.clear()
     }
 
     suspend fun recordMazdaTcmData(
@@ -303,9 +355,12 @@ class SessionRepository @Inject constructor(
         }
     }
 
-    suspend fun recordCvtData(data: CVTData) = mutex.withLock {
+    suspend fun recordCvtData(
+        data: CVTData,
+        capturedAtMs: Long = System.currentTimeMillis(),
+    ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
-        val now = System.currentTimeMillis()
+        val now = capturedAtMs
         if (now - lastCvtPointMs < 1000L) return@withLock
         val values = listOf(
             data.speedKph.value, data.engineRpm.value, data.slipRpm.value,

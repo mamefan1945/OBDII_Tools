@@ -211,6 +211,7 @@ class DeepScanViewModel @Inject constructor(
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             scanMutex.withLock {
+                sessionRepository.clearPendingDiagnosticEvents()
                 // Reuse the VIN already fetched on Bluetooth connection. If the cache
                 // is empty, VinRepository performs the same Mode 09 PID 02 read used
                 // by the connection flow before falling back to UDS F190.
@@ -402,6 +403,23 @@ class DeepScanViewModel @Inject constructor(
                                 NissanProbeResult(addr, nissanResponseAddress, command, raw)
                             }
                     } else emptyList()
+                    if (isNissan && addr in NISSAN_CHASSIS_PROBE_ADDRESSES) {
+                        val capturedAtMs = System.currentTimeMillis()
+                        partNumberResponse?.let { response ->
+                            sessionRepository.recordDiagnosticPayload(
+                                "NISSAN_CHASSIS_F187_RAW",
+                                "request=22F187; ecu=0x$addr; captured_at_ms=$capturedAtMs; status=" + partNumberStatus.orEmpty(),
+                                response.displayHex.ifBlank { response.errorDescription },
+                            )
+                        }
+                        nissanProbeResults.forEach { probe ->
+                            sessionRepository.recordDiagnosticPayload(
+                                "NISSAN_CHASSIS_ID_RAW",
+                                "request_ecu=0x" + probe.requestAddress + "; response_ecu=0x" + probe.responseAddress + "; command=" + probe.command + "; captured_at_ms=" + capturedAtMs,
+                                probe.rawResponse,
+                            )
+                        }
+                    }
                     if (!isActive) return@forEachIndexed
 
                     results.add(
@@ -781,6 +799,11 @@ class DeepScanViewModel @Inject constructor(
                             else -> "UNCLASSIFIED RESPONSE"
                         }
                         results += NissanMode21ProbeResult(address, identifier, status, raw.ifBlank { "(no response)" })
+                        sessionRepository.recordDiagnosticPayload(
+                            "NISSAN_MODE21_RAW",
+                            "request_ecu=0x$address; command=21$identifier; status=$status; captured_at_ms=" + System.currentTimeMillis(),
+                            raw,
+                        )
                         _scanState.value = _scanState.value.copy(nissanMode21Results = results.toList())
                         delay(80)
                     }
@@ -868,6 +891,11 @@ class DeepScanViewModel @Inject constructor(
                             rawResponse = raw.ifBlank { "(no response)" },
                             candidateSpeedKph = candidate,
                         )
+                        sessionRepository.recordDiagnosticPayload(
+                            "NISSAN_TCM_SPEED_CANDIDATE_RAW",
+                            "request_ecu=0x7E1; response_ecu=0x7E9; command=$command; status=$status; captured_at_ms=" + System.currentTimeMillis(),
+                            raw,
+                        )
                         _scanState.value = _scanState.value.copy(nissanCvtSpeedResults = results.toList())
                         delay(80)
                     }
@@ -936,6 +964,11 @@ class DeepScanViewModel @Inject constructor(
                             status = status,
                             rawResponse = raw.ifBlank { "(no response)" },
                             candidateSpeedKph = candidate,
+                        )
+                        sessionRepository.recordDiagnosticPayload(
+                            "NISSAN_ENGINE_SPEED_CANDIDATE_RAW",
+                            "request_ecu=0x7E0; response_ecu=0x7E8; command=$command; status=$status; captured_at_ms=" + System.currentTimeMillis(),
+                            raw,
                         )
                         _scanState.value = _scanState.value.copy(nissanEngineSpeedResults = results.toList())
                         delay(80)

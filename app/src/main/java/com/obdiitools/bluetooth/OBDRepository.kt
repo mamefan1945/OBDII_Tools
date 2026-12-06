@@ -1238,9 +1238,15 @@ class OBDRepository @Inject constructor(
             _nissanCvt7EcuAddress.value = confirmed.ecuAddress
             _nissanCvt7Status.value = "Nissan CVT7 controller confirmed at ${confirmed.ecuAddress}. Live acquisition continues during session recording, even when the CVT screen is closed."
             confirmed.liveData?.let { sample ->
+                val capturedAtMs = System.currentTimeMillis()
                 val decoded = toNissanCvtData(sample)
                 _nissanCvt7Data.value = decoded
-                sessionRepository.recordCvtData(decoded)
+                sessionRepository.recordCvtData(decoded, capturedAtMs)
+                sessionRepository.recordDiagnosticPayload(
+                    "NISSAN_TCM_2101_RAW",
+                    "ECU=" + confirmed.ecuAddress + "; request=2101; byte15_speed_kph=" + sample.vehicleSpeedKph + "; captured_at_ms=" + capturedAtMs,
+                    confirmed.liveRawResponse,
+                )
             }
 
             while (isActive && connection === connectedAdapter && connectedAdapter.isConnected) {
@@ -1249,14 +1255,20 @@ class OBDRepository @Inject constructor(
                     continue
                 }
                 val result = queryNissanCvt7LiveData(confirmed.ecuAddress)
+                val capturedAtMs = System.currentTimeMillis()
                 val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
-                    .format(java.util.Date())
+                    .format(java.util.Date(capturedAtMs))
                 val sample = result.sample
                 if (sample != null) {
                     nissanCvt7SuccessCount++
                     val decoded = toNissanCvtData(sample)
                     _nissanCvt7Data.value = decoded
-                    sessionRepository.recordCvtData(decoded)
+                    sessionRepository.recordCvtData(decoded, capturedAtMs)
+                    sessionRepository.recordDiagnosticPayload(
+                        "NISSAN_TCM_2101_RAW",
+                        "ECU=" + confirmed.ecuAddress + "; request=2101; byte15_speed_kph=" + sample.vehicleSpeedKph + "; captured_at_ms=" + capturedAtMs,
+                        result.rawResponse,
+                    )
                 } else {
                     nissanCvt7FailureCount++
                     val reason = result.parseStatus.substringBefore(":").substringBefore("(").trim()
