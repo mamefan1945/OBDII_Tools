@@ -211,7 +211,6 @@ class DeepScanViewModel @Inject constructor(
         scanJob?.cancel()
         scanJob = viewModelScope.launch {
             scanMutex.withLock {
-                sessionRepository.clearPendingDiagnosticEvents()
                 // Reuse the VIN already fetched on Bluetooth connection. If the cache
                 // is empty, VinRepository performs the same Mode 09 PID 02 read used
                 // by the connection flow before falling back to UDS F190.
@@ -221,6 +220,9 @@ class DeepScanViewModel @Inject constructor(
                     throw cancelled
                 } catch (_: Exception) {
                     null
+                }
+                if (connectedVehicle?.make.equals("Nissan", ignoreCase = true)) {
+                    sessionRepository.clearPendingDiagnosticEvents()
                 }
                 repository.pausePolling()
                 _scanState.value = ScanState(
