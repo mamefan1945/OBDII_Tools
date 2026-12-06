@@ -411,7 +411,7 @@ class DeepScanViewModel @Inject constructor(
                             sessionRepository.recordDiagnosticPayload(
                                 "NISSAN_CHASSIS_F187_RAW",
                                 "request=22F187; ecu=0x$addr; captured_at_ms=$capturedAtMs; status=" + partNumberStatus.orEmpty(),
-                                response.displayHex.ifBlank { response.errorDescription },
+                                response.displayHex.ifBlank { response.errorDescription.orEmpty() },
                             )
                         }
                         nissanProbeResults.forEach { probe ->
