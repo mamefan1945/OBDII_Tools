@@ -273,6 +273,7 @@ class OBDRepository @Inject constructor(
     @Volatile private var activeSessionId: Long? = null
     private val pendingFuelProbeDiagnostics = mutableListOf<String>()
     private val lastFuelPidPollDiagnosticAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile private var lastFuelPidAdapterRecoveryAtMs = 0L
     private var pollingJob: Job? = null
     private val adaptivePidScheduler = com.obdiitools.obd.AdaptivePidPollingScheduler(maxRequestsPerPass = 4)
     private val lastAdaptivePollAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
@@ -1853,12 +1854,32 @@ class OBDRepository @Inject constructor(
         }
 
         var lines = emptyList<String>()
+        var traceLines = emptyList<String>()
         var selected: String? = null
         var parsed: Any? = null
         var error: String? = null
+        var traceStage = stage
         try {
             lines = conn.queryLines(pid, timeoutMs)
+            traceLines = lines.map { "initial:$it" }
             selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
+
+            // A truly empty BLE response is different from an ECU's explicit
+            // NODATA reply. The Nissan CVT/ECU discovery routines temporarily
+            // change ELM receive filtering, protocol, and physical headers.
+            // If those settings were left stale, restore the known functional
+            // OBD state once per 30 seconds and retry this PID before declaring
+            // it unavailable. This recovery is limited to MAF/fuel-level.
+            if (selected == null && lines.isEmpty() &&
+                SystemClock.elapsedRealtime() - lastFuelPidAdapterRecoveryAtMs >= 30_000L) {
+                lastFuelPidAdapterRecoveryAtMs = SystemClock.elapsedRealtime()
+                conn.restoreFunctionalObdAdapterState()
+                traceStage = "${stage}_AFTER_ADAPTER_RESTORE"
+                lines = conn.queryLines(pid, timeoutMs)
+                traceLines = traceLines + lines.map { "retry:$it" }
+                selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
+            }
+
             val raw = selected ?: lines.joinToString(" | ")
             parsed = ELM327Protocol.parseResponse(pid, raw)
             return raw to parsed
@@ -1866,10 +1887,9 @@ class OBDRepository @Inject constructor(
             error = "${e.javaClass.simpleName}: ${e.message.orEmpty()}".take(180)
             throw e
         } finally {
-            // Preserve every adapter response line, not just the selected 41xx
-            // payload. This distinguishes no ECU response from a selection bug.
+            // Preserve both the original response and any post-restore retry.
             runCatching {
-                recordFuelPidIoTrace(pid, stage, timeoutMs, lines, selected, parsed, error)
+                recordFuelPidIoTrace(pid, traceStage, timeoutMs, traceLines, selected, parsed, error)
             }
         }
     }
