@@ -975,10 +975,10 @@ class OBDRepository @Inject constructor(
                         if ((bitmask and 1L) == 0L) break
                     }
                 } finally {
-                    // Restore receive filtering and flow control as well as the
-                    // request header; a stale ATCRA filter can hide functional replies.
-                    withContext(NonCancellable + Dispatchers.IO) {
-                        runCatching { tx.restoreFunctionalObdAdapterState() }
+                    // This operation changes only the request header; restore it
+                    // without resetting protocol selection or unrelated adapter state.
+                    withContext(NonCancellable) {
+                        runCatching { tx.query("ATSH 7DF", 300) }
                     }
                 }
                 supported
@@ -1043,10 +1043,10 @@ class OBDRepository @Inject constructor(
                 }
                 first != null && second != null
             } finally {
-                // Validation temporarily addresses a physical ECU. Always return
-                // the adapter to the full functional-request state, not just ATSH.
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { restoreFunctionalObdAdapterState() }
+                // Validation changes only the transmit header; restore that
+                // header without forcing protocol renegotiation on every PID.
+                withContext(NonCancellable) {
+                    runCatching { query("ATSH 7DF", 300) }
                 }
             }
         }
