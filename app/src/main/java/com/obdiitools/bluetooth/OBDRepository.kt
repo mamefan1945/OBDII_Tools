@@ -907,9 +907,10 @@ class OBDRepository @Inject constructor(
                     )
                 }
             } finally {
+                // This routine changes protocol, addressing, and response formatting.
+                // Restore the complete functional configuration before polling resumes.
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { query("ATSH 7DF", 400) }
-                    runCatching { query("ATSP0", 600) }
+                    runCatching { restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -974,7 +975,11 @@ class OBDRepository @Inject constructor(
                         if ((bitmask and 1L) == 0L) break
                     }
                 } finally {
-                    withContext(NonCancellable) { tx.query("ATSH 7DF", 300) }
+                    // Restore receive filtering and flow control as well as the
+                    // request header; a stale ATCRA filter can hide functional replies.
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { tx.restoreFunctionalObdAdapterState() }
+                    }
                 }
                 supported
             }
@@ -1038,7 +1043,11 @@ class OBDRepository @Inject constructor(
                 }
                 first != null && second != null
             } finally {
-                withContext(NonCancellable) { runCatching { query("ATSH 7DF", 300) } }
+                // Validation temporarily addresses a physical ECU. Always return
+                // the adapter to the full functional-request state, not just ATSH.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { restoreFunctionalObdAdapterState() }
+                }
             }
         }
     }
