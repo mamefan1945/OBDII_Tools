@@ -23,6 +23,7 @@ class SerializedOBDConnection(
         mutex.withLock { delegate.block() }
 
     override suspend fun initialize(): Boolean = withTransaction { initialize() }
+    override suspend fun recoverCommandMode(): Boolean = withTransaction { recoverCommandMode() }
     override suspend fun query(command: String, timeoutMs: Long): String =
         withTransaction { query(command, timeoutMs) }
     override suspend fun queryLines(command: String, timeoutMs: Long): List<String> =
