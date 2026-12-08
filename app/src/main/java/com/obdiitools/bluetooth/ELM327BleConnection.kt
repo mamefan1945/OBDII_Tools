@@ -550,60 +550,23 @@ class ELM327BleConnection(
      * Reads one complete ELM transaction. The first byte may use the full command timeout;
      * after data starts, each fragment extends an idle deadline, bounded by a hard deadline.
      */
-    private fun readResponseLines(timeoutMs: Long): List<String> {
-        val accumulator = ElmResponseAccumulator()
-        val startedAt = System.currentTimeMillis()
-        val firstByteDeadline = startedAt + timeoutMs.coerceAtLeast(1L)
-        // Once the first fragment arrives, allow realistic ECU/BLE gaps between frames.
-        // Keep a separate hard cap so a continuously dribbling adapter cannot hang polling.
-        val idleTimeoutMs = minOf(2500L, maxOf(1000L, timeoutMs))
-        val hardDeadline = firstByteDeadline + maxOf(2500L, timeoutMs * 2L)
-        val droppedAtStart = monitorDroppedNotificationCount.get()
-        var receivedAny = false
-        var idleDeadline = Long.MAX_VALUE
-
-        while (true) {
-            val now = System.currentTimeMillis()
-            val deadline = if (receivedAny) minOf(idleDeadline, hardDeadline) else firstByteDeadline
-            if (now >= deadline) {
-                responseDesynchronized = true
-                val reason = if (receivedAny) "idle/hard timeout" else "no response bytes"
-                throw java.io.IOException(
-                    "Incomplete ELM response ($reason); prompt not received; " +
-                        "partial=${accumulator.partialLine}; lines=${accumulator.lines.size}; " +
-                        "BLE notifications=${monitorNotificationCount.get()}; " +
-                        "dropped=${monitorDroppedNotificationCount.get() - droppedAtStart}; " +
-                        "state=$adapterCommandState"
-                )
-            }
-            if (!isConnected) {
-                responseDesynchronized = true
-                throw java.io.IOException("BLE disconnected while awaiting ELM prompt; partial=${accumulator.partialLine}")
-            }
-
-            val bytes = rxChannel.tryReceive().getOrNull()
-            if (bytes == null) {
-                Thread.sleep(5)
-                continue
-            }
-
-            _lastByteReceivedMs = System.currentTimeMillis()
-            receivedAny = true
-            idleDeadline = _lastByteReceivedMs + idleTimeoutMs
-            accumulator.append(bytes)
-
-            if (accumulator.promptReceived) {
-                responseDesynchronized = false
-                val dropped = monitorDroppedNotificationCount.get() - droppedAtStart
-                if (dropped > 0L) {
-                    throw java.io.IOException(
-                        "BLE notification queue dropped $dropped chunk(s) during ELM transaction; " +
-                            "response discarded; state=$adapterCommandState"
-                    )
-                }
-                return accumulator.lines
-            }
+    private fun readResponseLines(timeoutMs: Long): List<String> = try {
+        ElmResponseReader(
+            isConnected = { isConnected },
+            readChunk = { rxChannel.tryReceive().getOrNull() },
+            onActivity = { _lastByteReceivedMs = System.currentTimeMillis() },
+            droppedChunkCount = { monitorDroppedNotificationCount.get() },
+        ).read(timeoutMs).also {
+            responseDesynchronized = false
         }
+    } catch (e: java.io.IOException) {
+        responseDesynchronized = true
+        val dropped = monitorDroppedNotificationCount.get()
+        throw java.io.IOException(
+            "${e.message}; BLE notifications=${monitorNotificationCount.get()}; " +
+                "dropped_total=$dropped; state=$adapterCommandState",
+            e
+        )
     }
 
     private fun drainRxChannel() {
