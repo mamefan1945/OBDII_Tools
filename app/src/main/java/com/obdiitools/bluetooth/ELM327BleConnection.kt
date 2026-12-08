@@ -47,6 +47,8 @@ class ELM327BleConnection(
     @Volatile private var rxChar: BluetoothGattCharacteristic? = null
 
     @Volatile private var connected = false
+    @Volatile private var responseDesynchronized = false
+    private val adapterCommandState = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val monitorNotificationCount = AtomicLong(0)
     private val monitorDroppedNotificationCount = AtomicLong(0)
     @Volatile private var _lastByteReceivedMs: Long = System.currentTimeMillis()
@@ -205,7 +207,7 @@ class ELM327BleConnection(
             AppLogger.v(TAG, "onCharacteristicChanged (deprecated) ${bytes?.size ?: 0} bytes")
             if (bytes != null) {
                 monitorNotificationCount.incrementAndGet()
-                if (rxChannel.trySend(bytes).isFailure) monitorDroppedNotificationCount.incrementAndGet()
+                if (rxChannel.trySend(bytes.copyOf()).isFailure) monitorDroppedNotificationCount.incrementAndGet()
             }
         }
 
@@ -217,7 +219,7 @@ class ELM327BleConnection(
             if (characteristic.uuid != rxChar?.uuid) return
             AppLogger.v(TAG, "onCharacteristicChanged ${value.size} bytes: ${value.take(20).map { it.toInt().toChar() }.joinToString("")}")
             monitorNotificationCount.incrementAndGet()
-            if (rxChannel.trySend(value).isFailure) monitorDroppedNotificationCount.incrementAndGet()
+            if (rxChannel.trySend(value.copyOf()).isFailure) monitorDroppedNotificationCount.incrementAndGet()
         }
     }
 
@@ -244,8 +246,7 @@ class ELM327BleConnection(
         // Configure the ELM327 — ATZ is intentionally skipped (see BLE_INIT_COMMANDS)
         for (cmd in BLE_INIT_COMMANDS) {
             sendRaw(cmd)
-            Thread.sleep(300L)
-            drainRxChannel()
+            readResponseLines(1200)
         }
 
         // Force OBD protocol detection now (ATSP0 auto-selects on the first OBD request).
@@ -255,19 +256,18 @@ class ELM327BleConnection(
         sendRaw("0100")
         val probeLines = readResponseLines(5000)
         AppLogger.d(TAG, "OBD probe response: $probeLines")
-        drainRxChannel()
 
         return true
     }
 
     override suspend fun query(command: String, timeoutMs: Long): String = withContext(Dispatchers.IO) {
-        drainRxChannel()
+        prepareForCommand()
         sendRaw(command)
         firstUsefulResponse(readResponseLines(timeoutMs))
     }
 
     override suspend fun queryLines(command: String, timeoutMs: Long): List<String> = withContext(Dispatchers.IO) {
-        drainRxChannel()
+        prepareForCommand()
         sendRaw(command)
         readResponseLines(timeoutMs)
     }
@@ -275,11 +275,10 @@ class ELM327BleConnection(
     override suspend fun queryUds(ecuAddress: String, did: String): String = withContext(Dispatchers.IO) {
         var headerChanged = false
         try {
-            drainRxChannel()
+            prepareForCommand()
             sendRaw("ATSH $ecuAddress")
             headerChanged = true
-            Thread.sleep(150)
-            drainRxChannel()
+            readResponseLines(1000)
             sendRaw("22$did")
             // Preserve indexed continuation lines for the UDS parser.
             readResponseLines(3000).joinToString("\n")
@@ -289,9 +288,9 @@ class ELM327BleConnection(
             if (headerChanged) withContext(NonCancellable) {
                 runCatching {
                     if (isConnected) {
+                        prepareForCommand()
                         sendRaw("ATSH 7DF")
-                        Thread.sleep(100)
-                        drainRxChannel()
+                        readResponseLines(1000)
                     }
                 }
             }
@@ -299,30 +298,43 @@ class ELM327BleConnection(
     }
 
     override suspend fun pingEcu(address: String): String = withContext(Dispatchers.IO) {
-        drainRxChannel()
-        sendRaw("ATSH $address")
-        Thread.sleep(50)
-        drainRxChannel()
-        sendRaw("1001")
-        val udsLines = readResponseLines(600)
-        val udsResponse = udsLines.joinToString("\n")
-        val udsEvidence = udsLines.any { line ->
-            val frame = line.replace(Regex("(?i)^[0-9A-F]:"), "")
-                .filterNot { it.isWhitespace() }.uppercase()
-            frame.startsWith("5001") || frame.startsWith("7F10")
-        }
-        if (udsEvidence) {
-            udsResponse
-        } else {
-            // Fallback for standard OBD ECUs that do not answer UDS session control.
-            sendRaw("0100")
-            readResponseLines(1000).joinToString("\n")
+        var headerChanged = false
+        try {
+            prepareForCommand()
+            sendRaw("ATSH $address")
+            headerChanged = true
+            readResponseLines(1000)
+            sendRaw("1001")
+            val udsLines = readResponseLines(900)
+            val udsResponse = udsLines.joinToString("\n")
+            val udsEvidence = udsLines.any { line ->
+                val frame = line.replace(Regex("(?i)^[0-9A-F]:"), "")
+                    .filterNot { it.isWhitespace() }.uppercase()
+                frame.startsWith("5001") || frame.startsWith("7F10")
+            }
+            if (udsEvidence) {
+                udsResponse
+            } else {
+                // Fallback for standard OBD ECUs that do not answer UDS session control.
+                sendRaw("0100")
+                readResponseLines(1500).joinToString("\n")
+            }
+        } finally {
+            if (headerChanged) withContext(NonCancellable) {
+                runCatching {
+                    if (isConnected) {
+                        prepareForCommand()
+                        sendRaw("ATSH 7DF")
+                        readResponseLines(1000)
+                    }
+                }
+            }
         }
     }
 
     override suspend fun queryFreezeFrame(pid: String): String = withContext(Dispatchers.IO) {
         val pidByte = pid.takeLast(2)
-        drainRxChannel()
+        prepareForCommand()
         sendRaw("02${pidByte}00")
         readResponseLines(1000).firstOrNull { it.uppercase().startsWith("42") } ?: ""
     }
@@ -364,12 +376,11 @@ class ELM327BleConnection(
             activeProtocol = readMonitorAtCommand("ATDPN")
             AppLogger.i(TAG, "CAN monitor adapter=$adapterIdentity protocol=$activeProtocol")
 
+            prepareForCommand()
             sendRaw("ATS1")
-            Thread.sleep(100)
-            drainRxChannel()
+            readResponseLines(800)
             sendRaw("ATH1")
-            Thread.sleep(100)
-            drainRxChannel()
+            readResponseLines(800)
             sendRaw("ATMA")
             while (currentCoroutineContext().isActive) {
                 try {
@@ -393,6 +404,7 @@ class ELM327BleConnection(
                                 val dropped = monitorDroppedNotificationCount.get() - droppedStart
                                 val trailing = sb.toString().trim().ifBlank { "<empty>" }
                                 val adapterText = recentAdapterLines.joinToString("|").ifBlank { "<none>" }
+                                responseDesynchronized = false
                                 throw java.io.IOException(
                                     "Adapter returned to command prompt during ATMA; " +
                                         "adapter=$adapterIdentity; protocol=$activeProtocol; " +
@@ -411,21 +423,18 @@ class ELM327BleConnection(
             if (isConnected) {
                 runCatching {
                     sendRaw("\r")
-                    Thread.sleep(400)
-                    drainRxChannel()
+                    readResponseLines(1800)
                     sendRaw("ATS0")
-                    Thread.sleep(100)
-                    drainRxChannel()
+                    readResponseLines(800)
                     sendRaw("ATH0")
-                    Thread.sleep(100)
-                    drainRxChannel()
+                    readResponseLines(800)
                 }
             }
         }
     }
 
     private fun readMonitorAtCommand(command: String): String {
-        drainRxChannel()
+        prepareForCommand()
         sendRaw(command)
         val response = readResponseLines(1200)
         return response.joinToString("|").ifBlank { "<no response>" }
@@ -438,6 +447,7 @@ class ELM327BleConnection(
         txChar = null
         rxChar = null
         connected = false
+        responseDesynchronized = false
         rxChannel.close()
     }
 
@@ -469,6 +479,7 @@ class ELM327BleConnection(
                 activeGatt.writeCharacteristic(char)
             }
             if (!started) throw java.io.IOException("BLE write was rejected by the platform")
+            recordAdapterCommand(command)
             return
         }
 
@@ -491,37 +502,106 @@ class ELM327BleConnection(
         if (lastWriteStatus != BluetoothGatt.GATT_SUCCESS) {
             throw java.io.IOException("BLE characteristic write failed with status $lastWriteStatus")
         }
+        recordAdapterCommand(command)
     }
 
+    /**
+     * Keep an observable shadow of commands that alter ELM state. This records the last
+     * successfully transmitted setting; it is diagnostic state, not proof of ECU acceptance.
+     */
+    private fun recordAdapterCommand(command: String) {
+        val normalized = command.replace(" ", "").uppercase()
+        val key = when {
+            normalized.startsWith("ATSH") -> "header"
+            normalized.startsWith("ATCRA") -> "receiveAddress"
+            normalized.startsWith("ATCM") -> "canMask"
+            normalized.startsWith("ATCF") -> "canFilter"
+            normalized.startsWith("ATFCSH") -> "flowControlHeader"
+            normalized.startsWith("ATFCSD") -> "flowControlData"
+            normalized.startsWith("ATFCSM") -> "flowControlMode"
+            normalized.startsWith("ATSP") -> "protocol"
+            normalized.startsWith("ATCAF") -> "canAutoFormat"
+            normalized.startsWith("ATCFC") -> "flowControl"
+            normalized.startsWith("ATH") -> "headers"
+            normalized.startsWith("ATS") -> "spaces"
+            normalized.startsWith("ATL") -> "linefeeds"
+            normalized.startsWith("ATE") -> "echo"
+            else -> null
+        } ?: return
+        adapterCommandState[key] = normalized
+        AppLogger.v(TAG, "ELM state command: $key=$normalized; state=$adapterCommandState")
+    }
+
+    /**
+     * If a previous request timed out before the ELM prompt, finish consuming that response
+     * before sending another command. Never discard an unfinished response as ordinary noise.
+     */
+    private fun prepareForCommand() {
+        if (responseDesynchronized) {
+            AppLogger.w(TAG, "ELM response stream desynchronized; waiting for previous prompt; state=$adapterCommandState")
+            readResponseLines(1800)
+            AppLogger.i(TAG, "ELM response stream synchronized; state=$adapterCommandState")
+        } else {
+            drainRxChannel()
+        }
+    }
+
+    /**
+     * Reads one complete ELM transaction. The first byte may use the full command timeout;
+     * after data starts, each fragment extends an idle deadline, bounded by a hard deadline.
+     */
     private fun readResponseLines(timeoutMs: Long): List<String> {
-        val lines = mutableListOf<String>()
-        val sb = StringBuilder()
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            val bytes = rxChannel.tryReceive().getOrNull() ?: run {
+        val accumulator = ElmResponseAccumulator()
+        val startedAt = System.currentTimeMillis()
+        val firstByteDeadline = startedAt + timeoutMs.coerceAtLeast(1L)
+        val idleTimeoutMs = minOf(1000L, maxOf(350L, timeoutMs / 3L))
+        val hardDeadline = firstByteDeadline + maxOf(1000L, timeoutMs / 2L)
+        val droppedAtStart = monitorDroppedNotificationCount.get()
+        var receivedAny = false
+        var idleDeadline = Long.MAX_VALUE
+
+        while (true) {
+            val now = System.currentTimeMillis()
+            val deadline = if (receivedAny) minOf(idleDeadline, hardDeadline) else firstByteDeadline
+            if (now >= deadline) {
+                responseDesynchronized = true
+                val reason = if (receivedAny) "idle/hard timeout" else "no response bytes"
+                throw java.io.IOException(
+                    "Incomplete ELM response ($reason); prompt not received; " +
+                        "partial=${accumulator.partialLine}; lines=${accumulator.lines.size}; " +
+                        "BLE notifications=${monitorNotificationCount.get()}; " +
+                        "dropped=${monitorDroppedNotificationCount.get() - droppedAtStart}; " +
+                        "state=$adapterCommandState"
+                )
+            }
+            if (!isConnected) {
+                responseDesynchronized = true
+                throw java.io.IOException("BLE disconnected while awaiting ELM prompt; partial=${accumulator.partialLine}")
+            }
+
+            val bytes = rxChannel.tryReceive().getOrNull()
+            if (bytes == null) {
                 Thread.sleep(5)
-                null
-            } ?: continue
+                continue
+            }
+
             _lastByteReceivedMs = System.currentTimeMillis()
-            for (b in bytes) {
-                val c = b.toInt().toChar()
-                when {
-                    c == '>' -> {
-                        val line = sb.toString().replace(" ", "").trim()
-                        if (line.isNotBlank()) lines.add(line)
-                        sb.clear()
-                        return lines
-                    }
-                    c == '\r' || c == '\n' -> {
-                        val line = sb.toString().replace(" ", "").trim()
-                        if (line.isNotBlank()) lines.add(line)
-                        sb.clear()
-                    }
-                    else -> sb.append(c)
+            receivedAny = true
+            idleDeadline = _lastByteReceivedMs + idleTimeoutMs
+            accumulator.append(bytes)
+
+            if (accumulator.promptReceived) {
+                responseDesynchronized = false
+                val dropped = monitorDroppedNotificationCount.get() - droppedAtStart
+                if (dropped > 0L) {
+                    throw java.io.IOException(
+                        "BLE notification queue dropped $dropped chunk(s) during ELM transaction; " +
+                            "response discarded; state=$adapterCommandState"
+                    )
                 }
+                return accumulator.lines
             }
         }
-        return lines
     }
 
     private fun drainRxChannel() {
