@@ -1,0 +1,41 @@
+package com.obdiitools.bluetooth
+
+/**
+ * Incrementally assembles ELM terminal output across arbitrary BLE notification boundaries.
+ * A response is complete only after the ELM prompt ('>') is received.
+ */
+internal class ElmResponseAccumulator {
+    private val currentLine = StringBuilder()
+    private val completedLines = mutableListOf<String>()
+
+    var promptReceived: Boolean = false
+        private set
+
+    val partialLine: String
+        get() = currentLine.toString().replace(" ", "").trim()
+
+    val lines: List<String>
+        get() = completedLines.toList()
+
+    fun append(bytes: ByteArray) {
+        if (promptReceived) return
+        for (byte in bytes) {
+            val char = byte.toInt().toChar()
+            when {
+                char == '>' -> {
+                    finishLine()
+                    promptReceived = true
+                    return
+                }
+                char == '\r' || char == '\n' -> finishLine()
+                char != '\u0000' -> currentLine.append(char)
+            }
+        }
+    }
+
+    private fun finishLine() {
+        val line = currentLine.toString().replace(" ", "").trim()
+        if (line.isNotBlank()) completedLines.add(line)
+        currentLine.clear()
+    }
+}
