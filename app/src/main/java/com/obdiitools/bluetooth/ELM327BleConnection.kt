@@ -241,17 +241,53 @@ class ELM327BleConnection(
             close()
             return false
         }
-        AppLogger.d(TAG, "BLE services and notifications ready; sending init sequence")
+        AppLogger.d(TAG, "BLE services and notifications ready; recovering ELM command mode")
 
-        // Configure the ELM327 — ATZ is intentionally skipped (see BLE_INIT_COMMANDS)
+        // A previous ATMA monitor or interrupted transaction can leave the ELM
+        // parser outside command mode even though GATT is connected. A bare CR
+        // terminates monitor mode and requests a fresh prompt without resetting
+        // the ELM MCU (ATZ can drop the BLE radio on these adapters).
+        drainRxChannel()
+        var promptRecovered = false
+        var recoveryError: String? = null
+        repeat(2) { attempt ->
+            if (!promptRecovered) {
+                try {
+                    sendRaw("")
+                    val recoveryLines = readResponseLines(1800)
+                    AppLogger.i(TAG, "BLE command-mode recovery attempt=${attempt + 1} response=$recoveryLines")
+                    promptRecovered = true
+                } catch (error: java.io.IOException) {
+                    recoveryError = error.message
+                    AppLogger.w(TAG, "BLE command-mode recovery attempt=${attempt + 1} failed: ${error.message}")
+                    responseDesynchronized = false
+                    drainRxChannel()
+                }
+            }
+        }
+        if (!promptRecovered) {
+            AppLogger.e(TAG, "BLE adapter did not return to ELM command mode: $recoveryError")
+            return false
+        }
+
+        // Configure the ELM327 — ATZ is intentionally skipped (see BLE_INIT_COMMANDS).
+        // Reject explicit adapter errors rather than silently proceeding with an
+        // unknown configuration; retain each reply in logcat for diagnosis.
         for (cmd in BLE_INIT_COMMANDS) {
             sendRaw(cmd)
-            readResponseLines(1200)
+            val response = readResponseLines(1800)
+            AppLogger.d(TAG, "BLE init $cmd -> $response")
+            if (response.any { line ->
+                    val normalized = line.trim().uppercase()
+                    normalized == "?" || normalized.contains("ERROR") ||
+                        normalized.contains("UNABLE TO CONNECT")
+                }) {
+                AppLogger.e(TAG, "BLE adapter rejected initialization command $cmd: $response")
+                return false
+            }
         }
 
         // Force OBD protocol detection now (ATSP0 auto-selects on the first OBD request).
-        // BLE latency + car wake-up can take 3–5 s; doing it here with a generous timeout
-        // prevents querySupportedPids() from timing out on the first call.
         AppLogger.d(TAG, "Sending OBD wake-up probe (0100)…")
         sendRaw("0100")
         val probeLines = readResponseLines(5000)

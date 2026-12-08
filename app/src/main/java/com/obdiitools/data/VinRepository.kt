@@ -38,6 +38,17 @@ class VinRepository @Inject constructor(
     }
 
     private suspend fun fetchVinString(ecuAddress: String): String? {
+        val firstAttempt = fetchVinStringOnce(ecuAddress)
+        if (firstAttempt != null) return firstAttempt
+
+        // The adapter can remain GATT-connected while retaining a stale receive
+        // filter or manual flow-control setting. Recover the functional OBD state
+        // and retry both VIN services once before reporting that VIN is unavailable.
+        if (!obdRepository.recoverAdapterStateForVin()) return null
+        return fetchVinStringOnce(ecuAddress)
+    }
+
+    private suspend fun fetchVinStringOnce(ecuAddress: String): String? {
         // Try OBD-II Mode 09 PID 02 first — legislated on all OBD-II vehicles.
         // UDS DID F190 works on some ECUs (e.g. Nissan UDS-only modules) but is
         // not universally supported, so it is the fallback.

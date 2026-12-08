@@ -313,6 +313,27 @@ class OBDRepository @Inject constructor(
     suspend fun queryRawLines(command: String, timeoutMs: Long = 1000): List<String> =
         try { connection?.queryLines(command, timeoutMs) ?: emptyList() } catch (_: java.io.IOException) { emptyList() }
 
+    /**
+     * Recover the adapter's functional OBD configuration after a failed VIN read.
+     * This is read-only: it clears receive filtering/manual flow control, restores
+     * the functional request header and automatic protocol selection, then verifies
+     * that the engine ECU responds to the standard support query.
+     */
+    suspend fun recoverAdapterStateForVin(): Boolean {
+        val conn = connection ?: return false
+        return conn.withTransaction {
+            restoreFunctionalObdAdapterState()
+            val lines = queryLines("0100", 5000)
+            lines.any { line ->
+                val normalized = line.filterNot(Char::isWhitespace).uppercase()
+                normalized.startsWith("4100") || normalized.contains("NODATA") ||
+                    normalized.contains("NO DATA")
+            } && lines.any { line ->
+                line.filterNot(Char::isWhitespace).uppercase().startsWith("4100")
+            }
+        }
+    }
+
     suspend fun queryRawUds(ecuAddress: String, did: String): String =
         connection?.queryUds(ecuAddress, did) ?: ""
 
@@ -1879,11 +1900,19 @@ class OBDRepository @Inject constructor(
             // If those settings were left stale, restore the known functional
             // OBD state once per 30 seconds and retry this PID before declaring
             // it unavailable. This recovery is limited to MAF/fuel-level.
-            if (selected == null && lines.isEmpty() &&
+            val explicitNoData = lines.any { line ->
+                line.contains("NODATA", ignoreCase = true) ||
+                    line.contains("NO DATA", ignoreCase = true)
+            }
+            // Connection-time validation proved these PIDs can return valid data.
+            // The live export showed routine polls receiving an explicit NODATA
+            // line (not an empty timeout), so recover the adapter state for that
+            // case too. Previously this recovery ran only for an empty response.
+            if (selected == null && (lines.isEmpty() || explicitNoData) &&
                 SystemClock.elapsedRealtime() - lastFuelPidAdapterRecoveryAtMs >= 30_000L) {
                 lastFuelPidAdapterRecoveryAtMs = SystemClock.elapsedRealtime()
-                conn.restoreFunctionalObdAdapterState()
                 traceStage = "${stage}_AFTER_ADAPTER_RESTORE"
+                conn.restoreFunctionalObdAdapterState()
                 lines = conn.queryLines(pid, timeoutMs)
                 traceLines = traceLines + lines.map { "retry:$it" }
                 selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
