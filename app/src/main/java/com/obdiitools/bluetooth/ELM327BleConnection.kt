@@ -296,6 +296,23 @@ class ELM327BleConnection(
         return true
     }
 
+    override suspend fun recoverCommandMode(): Boolean = withContext(Dispatchers.IO) {
+        if (!isConnected) return@withContext false
+        return@withContext try {
+            // A command timeout does not prove that GATT disconnected. Send a bare
+            // carriage return to terminate any unfinished ELM response and wait for
+            // the prompt before allowing another request.
+            sendRaw("")
+            val lines = readResponseLines(2500)
+            responseDesynchronized = false
+            AppLogger.w(TAG, "Recovered ELM command mode after incomplete transaction; response=$lines")
+            true
+        } catch (error: Exception) {
+            AppLogger.e(TAG, "ELM command-mode recovery failed; gattConnected=$isConnected: ${error.message}")
+            false
+        }
+    }
+
     override suspend fun query(command: String, timeoutMs: Long): String = withContext(Dispatchers.IO) {
         prepareForCommand()
         sendRaw(command)
