@@ -1458,14 +1458,36 @@ class OBDRepository @Inject constructor(
                 try {
                     pollAllPids()
                 } catch (e: Exception) {
-                    if (isActive) {
-                        sessionRepository.recordDiagnosticEvent(
-                        "OBD_CONNECTION_LOST",
-                        "Polling aborted: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(220)}"
-                    )
-                    _connectionState.value = ConnectionState.Error("Connection lost: ${e.message}")
-                    disconnect()
+                    if (!isActive) return@launch
+                    val activeConnection = connection
+                    if (e is java.io.IOException && activeConnection?.isConnected == true) {
+                        // An incomplete ELM prompt/transaction is not itself a Bluetooth
+                        // disconnect. Attempt bounded in-band command-mode recovery while
+                        // preserving the live session and transport.
+                        var recovered = false
+                        repeat(2) { attempt ->
+                            if (!recovered && activeConnection.isConnected) {
+                                recovered = runCatching { activeConnection.recoverCommandMode() }.getOrDefault(false)
+                                sessionRepository.recordDiagnosticEvent(
+                                    "OBD_TRANSACTION_RECOVERY",
+                                    "attempt=${attempt + 1}; recovered=$recovered; transportConnected=${activeConnection.isConnected}; error=${e.message.orEmpty().take(180)}"
+                                )
+                                if (!recovered) delay(500)
+                            }
+                        }
+                        if (recovered && activeConnection.isConnected) {
+                            delay(150)
+                            continue
+                        }
                     }
+                    sessionRepository.recordDiagnosticEvent(
+                        "OBD_CONNECTION_LOST",
+                        "Polling aborted: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(220)}; transportConnected=${connection?.isConnected}"
+                    )
+                    _connectionState.value = ConnectionState.Error(
+                        if (connection?.isConnected == true) "Adapter is connected but not responding" else "Connection lost: ${e.message}"
+                    )
+                    disconnect()
                     return@launch
                 }
                 // Watchdog: handles the BT supervision timeout window (typically 5–20 s) where
