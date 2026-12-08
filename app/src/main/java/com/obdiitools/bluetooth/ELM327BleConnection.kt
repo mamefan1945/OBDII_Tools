@@ -554,8 +554,10 @@ class ELM327BleConnection(
         val accumulator = ElmResponseAccumulator()
         val startedAt = System.currentTimeMillis()
         val firstByteDeadline = startedAt + timeoutMs.coerceAtLeast(1L)
-        val idleTimeoutMs = minOf(1000L, maxOf(350L, timeoutMs / 3L))
-        val hardDeadline = firstByteDeadline + maxOf(1000L, timeoutMs / 2L)
+        // Once the first fragment arrives, allow realistic ECU/BLE gaps between frames.
+        // Keep a separate hard cap so a continuously dribbling adapter cannot hang polling.
+        val idleTimeoutMs = minOf(2500L, maxOf(1000L, timeoutMs))
+        val hardDeadline = firstByteDeadline + maxOf(2500L, timeoutMs * 2L)
         val droppedAtStart = monitorDroppedNotificationCount.get()
         var receivedAny = false
         var idleDeadline = Long.MAX_VALUE
