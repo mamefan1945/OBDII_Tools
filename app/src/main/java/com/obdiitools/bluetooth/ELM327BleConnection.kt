@@ -98,9 +98,13 @@ class ELM327BleConnection(
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+            if (this@ELM327BleConnection.gatt != null && this@ELM327BleConnection.gatt !== gatt) {
+                AppLogger.w(TAG, "Ignoring stale GATT callback status=$status newState=$newState")
+                return
+            }
             lastGattStatus = status
             lastGattNewState = newState
-            AppLogger.w(TAG, "GATT state change status=$status newState=$newState gattMatchesCurrent=${this@ELM327BleConnection.gatt === gatt}")
+            AppLogger.w(TAG, "GATT state change status=$status newState=$newState")
             connected = status == BluetoothGatt.GATT_SUCCESS &&
                 newState == BluetoothProfile.STATE_CONNECTED
             if (!connected) {
