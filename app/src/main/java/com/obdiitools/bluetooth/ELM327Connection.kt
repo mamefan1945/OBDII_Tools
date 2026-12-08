@@ -22,6 +22,7 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
 
     @Volatile private var _lastByteReceivedMs: Long = System.currentTimeMillis()
     @Volatile private var responseDesynchronized = false
+    @Volatile private var socketClosed = false
     override val lastByteReceivedMs: Long get() = _lastByteReceivedMs
     override fun resetActivityTimer() { _lastByteReceivedMs = System.currentTimeMillis() }
 
@@ -286,8 +287,9 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
     }
 
     override fun close() {
+        socketClosed = true
         runCatching { socket.close() }
     }
 
-    override val isConnected: Boolean get() = socket.isConnected && !socket.isClosed
+    override val isConnected: Boolean get() = socket.isConnected && !socketClosed
 }
