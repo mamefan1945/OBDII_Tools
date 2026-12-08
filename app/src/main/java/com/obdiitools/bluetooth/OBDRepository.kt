@@ -1490,9 +1490,8 @@ class OBDRepository @Inject constructor(
                     disconnect()
                     return@launch
                 }
-                // Watchdog: handles the BT supervision timeout window (typically 5–20 s) where
-                // writes still succeed but the adapter sends nothing back. IOException hasn't
-                // fired yet, but the silence is a reliable signal that the link is gone.
+                // Silence can mean an ELM stall or a BLE supervision timeout. Probe the
+                // command channel before deciding whether the transport is actually lost.
                 val conn = connection
                 if (conn != null && System.currentTimeMillis() - conn.lastByteReceivedMs > NO_RESPONSE_TIMEOUT_MS) {
                     val silenceMs = System.currentTimeMillis() - conn.lastByteReceivedMs
@@ -1530,7 +1529,14 @@ class OBDRepository @Inject constructor(
             // Loop exited because isConnected became false (e.g. BLE adapter removed from OBD port).
             // If still nominally connected, treat this as an unplanned loss and clean up.
             if (isActive && _connectionState.value is ConnectionState.Connected) {
-                _connectionState.value = ConnectionState.Error("Bluetooth connection lost")
+                val lost = connection
+                sessionRepository.recordDiagnosticEvent(
+                    "OBD_TRANSPORT_DISCONNECTED",
+                    lost?.transportStatusDescription ?: "connection reference unavailable"
+                )
+                _connectionState.value = ConnectionState.Error(
+                    "Bluetooth connection lost: ${lost?.transportStatusDescription ?: "transport unavailable"}"
+                )
                 disconnect()
             }
         }
