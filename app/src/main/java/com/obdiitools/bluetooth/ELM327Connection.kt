@@ -21,6 +21,7 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
     private val inputStream: InputStream   = socket.inputStream
 
     @Volatile private var _lastByteReceivedMs: Long = System.currentTimeMillis()
+    @Volatile private var responseDesynchronized = false
     override val lastByteReceivedMs: Long get() = _lastByteReceivedMs
     override fun resetActivityTimer() { _lastByteReceivedMs = System.currentTimeMillis() }
 
@@ -28,9 +29,9 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         try {
             for (cmd in ELM327Protocol.INIT_COMMANDS) {
                 sendRaw(cmd)
-                val waitMs = if (cmd == "ATZ") 1200L else 300L
-                Thread.sleep(waitMs)
-                drainInput()
+                // Consume each command through its own prompt; never let delayed setup
+                // output bleed into the next command or the first live PID request.
+                readResponseLines(if (cmd == "ATZ") 4000L else 1500L)
             }
             true
         } catch (e: Exception) {
@@ -40,6 +41,7 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
 
     override suspend fun query(command: String, timeoutMs: Long): String = withContext(Dispatchers.IO) {
         try {
+            prepareForCommand()
             sendRaw(command)
             firstUsefulResponse(readResponseLines(timeoutMs))
         } catch (cancelled: CancellationException) {
@@ -53,6 +55,7 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
 
     override suspend fun queryLines(command: String, timeoutMs: Long): List<String> = withContext(Dispatchers.IO) {
         try {
+            prepareForCommand()
             sendRaw(command)
             readResponseLines(timeoutMs)
         } catch (cancelled: CancellationException) {
@@ -67,10 +70,10 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
     override suspend fun queryUds(ecuAddress: String, did: String): String = withContext(Dispatchers.IO) {
         var headerChanged = false
         try {
+            prepareForCommand()
             sendRaw("ATSH $ecuAddress")
             headerChanged = true
-            Thread.sleep(150)
-            drainInput()
+            readResponseLines(1000)
             // UDS Mode 22: ReadDataByIdentifier — 3000 ms allows multi-frame reassembly.
             sendRaw("22$did")
             readResponseLines(timeoutMs = 3000).joinToString("\n")
@@ -83,20 +86,21 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         } finally {
             if (headerChanged) withContext(NonCancellable) {
                 runCatching {
+                    prepareForCommand()
                     sendRaw("ATSH 7DF")
-                    Thread.sleep(100)
-                    drainInput()
+                    readResponseLines(1000)
                 }
             }
         }
     }
 
     override suspend fun pingEcu(address: String): String = withContext(Dispatchers.IO) {
+        var headerChanged = false
         try {
-            drainInput()
+            prepareForCommand()
             sendRaw("ATSH $address")
-            Thread.sleep(50)
-            drainInput()
+            headerChanged = true
+            readResponseLines(1000)
             sendRaw("1001")
             val udsLines = readResponseLines(timeoutMs = 600)
             val udsResponse = udsLines.joinToString("\n")
@@ -113,13 +117,26 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
                 sendRaw("0100")
                 readResponseLines(timeoutMs = 1000).joinToString("\n")
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             ""
+        } finally {
+            if (headerChanged) withContext(NonCancellable) {
+                runCatching {
+                    if (isConnected) {
+                        prepareForCommand()
+                        sendRaw("ATSH 7DF")
+                        readResponseLines(1000)
+                    }
+                }
+            }
         }
     }
 
     override suspend fun queryFreezeFrame(pid: String): String = withContext(Dispatchers.IO) {
         try {
+            prepareForCommand()
             val pidByte = pid.takeLast(2)
             sendRaw("02${pidByte}00")
             readResponseLines(timeoutMs = 1000)
@@ -221,41 +238,35 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         outputStream.flush()
     }
 
-    private fun readResponseLines(timeoutMs: Long): List<String> {
-        val lines = mutableListOf<String>()
-        val sb = StringBuilder()
-        val deadline = System.currentTimeMillis() + timeoutMs
-        try {
-            while (System.currentTimeMillis() < deadline) {
-                if (inputStream.available() > 0) {
-                    val b = inputStream.read()
-                    if (b == -1) throw java.io.IOException("Adapter input stream closed (EOF)")
-                    _lastByteReceivedMs = System.currentTimeMillis()
-                    val c = b.toChar()
+    private fun readResponseLines(timeoutMs: Long): List<String> = try {
+        ElmResponseReader(
+            isConnected = { isConnected },
+            readChunk = {
+                val available = inputStream.available()
+                if (available <= 0) null else {
+                    val buffer = ByteArray(minOf(available, 1024))
+                    val count = inputStream.read(buffer)
                     when {
-                        c == '>' -> {
-                            val line = sb.toString().replace(" ", "").trim()
-                            if (line.isNotBlank()) lines.add(line)
-                            sb.clear()
-                            break
-                        }
-                        c == '\r' || c == '\n' -> {
-                            val line = sb.toString().replace(" ", "").trim()
-                            if (line.isNotBlank()) lines.add(line)
-                            sb.clear()
-                        }
-                        else -> sb.append(c)
+                        count < 0 -> throw java.io.IOException("Adapter input stream closed (EOF)")
+                        count == 0 -> null
+                        else -> buffer.copyOf(count)
                     }
-                } else {
-                    Thread.sleep(5)
                 }
-            }
-        } catch (e: java.io.IOException) {
-            throw e  // propagate so polling loop can detect disconnection
-        } catch (e: Exception) {
-            // InterruptedException or other non-I/O errors
+            },
+            onActivity = { _lastByteReceivedMs = System.currentTimeMillis() },
+        ).read(timeoutMs).also {
+            responseDesynchronized = false
         }
-        return lines
+    } catch (e: java.io.IOException) {
+        responseDesynchronized = true
+        throw e
+    }
+
+    /** Finish a timed-out response before issuing another command. */
+    private fun prepareForCommand() {
+        if (responseDesynchronized) {
+            readResponseLines(1800)
+        }
     }
 
     private fun drainInput() {
