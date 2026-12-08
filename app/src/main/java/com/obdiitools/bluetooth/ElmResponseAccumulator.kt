@@ -1,7 +1,7 @@
 package com.obdiitools.bluetooth
 
 /**
- * Incrementally assembles ELM terminal output across arbitrary BLE notification boundaries.
+ * Incrementally assembles ELM terminal output across arbitrary transport chunk boundaries.
  * A response is complete only after the ELM prompt ('>') is received.
  */
 internal class ElmResponseAccumulator {
