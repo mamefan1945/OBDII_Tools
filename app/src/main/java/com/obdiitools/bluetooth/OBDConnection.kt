@@ -6,6 +6,9 @@ interface OBDConnection {
     /** Runs a multi-command adapter operation without allowing interleaving. */
     suspend fun <T> withTransaction(block: suspend OBDConnection.() -> T): T = block(this)
 
+    /** Human-readable transport state, including the last native disconnect reason when available. */
+    val transportStatusDescription: String get() = if (isConnected) "connected" else "disconnected"
+
     val isConnected: Boolean
     val lastByteReceivedMs: Long
     fun resetActivityTimer()
