@@ -15,7 +15,7 @@ class ElmResponseAccumulatorTest {
         accumulator.append("\r\n>".toByteArray())
 
         assertTrue(accumulator.promptReceived)
-        assertEquals(listOf("4101"), accumulator.lines)
+        assertEquals(listOf("411001"), accumulator.lines)
     }
 
     @Test
