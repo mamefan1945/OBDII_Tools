@@ -37,8 +37,8 @@ android {
         minSdk = 26
         targetSdk = 35
         // Keep versionCode increasing for each CI build so Android accepts upgrades.
-        versionCode = 2_000_000 + buildNumber
-        versionName = "2.0.$buildNumber"
+        versionCode = 2_100_000 + buildNumber
+        versionName = "2.1.0-$buildNumber"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
