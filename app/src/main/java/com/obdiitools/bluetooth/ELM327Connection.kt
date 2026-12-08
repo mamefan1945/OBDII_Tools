@@ -40,6 +40,18 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         }
     }
 
+    override suspend fun recoverCommandMode(): Boolean = withContext(Dispatchers.IO) {
+        if (!isConnected) return@withContext false
+        try {
+            sendRaw("")
+            readResponseLines(2500)
+            responseDesynchronized = false
+            true
+        } catch (error: Exception) {
+            false
+        }
+    }
+
     override suspend fun query(command: String, timeoutMs: Long): String = withContext(Dispatchers.IO) {
         try {
             prepareForCommand()
