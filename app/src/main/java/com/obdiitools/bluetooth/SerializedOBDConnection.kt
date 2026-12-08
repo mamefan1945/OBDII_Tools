@@ -16,6 +16,7 @@ class SerializedOBDConnection(
     private val mutex = Mutex()
 
     override val isConnected: Boolean get() = delegate.isConnected
+    override val transportStatusDescription: String get() = delegate.transportStatusDescription
     override val lastByteReceivedMs: Long get() = delegate.lastByteReceivedMs
     override fun resetActivityTimer() = delegate.resetActivityTimer()
 
