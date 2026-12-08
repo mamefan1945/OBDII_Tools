@@ -42,6 +42,9 @@ class ELM327BleConnection(
     private val servicesReady = Semaphore(0)
     @Volatile private var initializationFailed = false
     @Volatile private var lastWriteStatus = BluetoothGatt.GATT_SUCCESS
+    @Volatile private var lastGattStatus = BluetoothGatt.GATT_SUCCESS
+    @Volatile private var lastGattNewState = BluetoothProfile.STATE_DISCONNECTED
+    @Volatile private var lastGattDisconnectAtMs: Long? = null
     private var gatt: BluetoothGatt? = null
     @Volatile private var txChar: BluetoothGattCharacteristic? = null
     @Volatile private var rxChar: BluetoothGattCharacteristic? = null
@@ -95,9 +98,15 @@ class ELM327BleConnection(
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            AppLogger.d(TAG, "onConnectionStateChange status=$status newState=$newState")
+            lastGattStatus = status
+            lastGattNewState = newState
+            AppLogger.w(TAG, "GATT state change status=$status newState=$newState gattMatchesCurrent=${this@ELM327BleConnection.gatt === gatt}")
             connected = status == BluetoothGatt.GATT_SUCCESS &&
                 newState == BluetoothProfile.STATE_CONNECTED
+            if (!connected) {
+                lastGattDisconnectAtMs = System.currentTimeMillis()
+                AppLogger.e(TAG, "BLE link lost: status=$status newState=$newState; notifications=${monitorNotificationCount.get()}; dropped=${monitorDroppedNotificationCount.get()}")
+            }
             if (connected) {
                 if (!gatt.discoverServices()) {
                     initializationFailed = true
@@ -224,6 +233,11 @@ class ELM327BleConnection(
     }
 
     override val isConnected: Boolean get() = connected && gatt != null
+    override val transportStatusDescription: String
+        get() = "gattConnected=$connected; gattPresent=${gatt != null}; " +
+            "lastGattStatus=$lastGattStatus; lastGattNewState=$lastGattNewState; " +
+            "lastGattDisconnectAtMs=${lastGattDisconnectAtMs ?: "none"}; " +
+            "notifications=${monitorNotificationCount.get()}; dropped=${monitorDroppedNotificationCount.get()}"
 
     override suspend fun initialize(): Boolean {
         gatt = device.connectGatt(context, false, callback)
@@ -617,7 +631,7 @@ class ELM327BleConnection(
         val dropped = monitorDroppedNotificationCount.get()
         throw java.io.IOException(
             "${e.message}; BLE notifications=${monitorNotificationCount.get()}; " +
-                "dropped_total=$dropped; state=$adapterCommandState",
+                "dropped_total=$dropped; state=$adapterCommandState; $transportStatusDescription",
             e
         )
     }
