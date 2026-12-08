@@ -10,6 +10,8 @@ interface OBDConnection {
     val lastByteReceivedMs: Long
     fun resetActivityTimer()
     suspend fun initialize(): Boolean
+    /** Recover an incomplete ELM transaction without tearing down a healthy transport. */
+    suspend fun recoverCommandMode(): Boolean = false
     suspend fun query(command: String, timeoutMs: Long = 500): String
     suspend fun queryLines(command: String, timeoutMs: Long = 1000): List<String>
     suspend fun queryUds(ecuAddress: String, did: String): String
