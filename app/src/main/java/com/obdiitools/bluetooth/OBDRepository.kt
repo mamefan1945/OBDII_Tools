@@ -1495,13 +1495,35 @@ class OBDRepository @Inject constructor(
                 // fired yet, but the silence is a reliable signal that the link is gone.
                 val conn = connection
                 if (conn != null && System.currentTimeMillis() - conn.lastByteReceivedMs > NO_RESPONSE_TIMEOUT_MS) {
+                    val silenceMs = System.currentTimeMillis() - conn.lastByteReceivedMs
                     sessionRepository.recordDiagnosticEvent(
                         "OBD_NO_RESPONSE_TIMEOUT",
-                        "No adapter bytes received for more than ${NO_RESPONSE_TIMEOUT_MS} ms; lastByteReceivedMs=${conn.lastByteReceivedMs}"
+                        "No adapter bytes for ${silenceMs} ms; transportConnected=${conn.isConnected}; ${conn.transportStatusDescription}"
                     )
-                    _connectionState.value = ConnectionState.Error("Adapter not responding")
-                    disconnect()
-                    return@launch
+                    if (!conn.isConnected) {
+                        _connectionState.value = ConnectionState.Error("Bluetooth link lost: ${conn.transportStatusDescription}")
+                        disconnect()
+                        return@launch
+                    }
+                    // Silence alone is not proof that the BLE link has dropped. Probe
+                    // the ELM command channel in-band and keep the session alive if the
+                    // adapter responds; only a native GATT disconnect ends the transport.
+                    val recovered = runCatching { conn.recoverCommandMode() }.getOrDefault(false)
+                    sessionRepository.recordDiagnosticEvent(
+                        "OBD_SILENCE_RECOVERY",
+                        "silence_ms=${silenceMs}; recovered=${recovered}; transportConnected=${conn.isConnected}; ${conn.transportStatusDescription}"
+                    )
+                    if (recovered) {
+                        delay(150)
+                    } else if (!conn.isConnected) {
+                        _connectionState.value = ConnectionState.Error("Bluetooth link lost: ${conn.transportStatusDescription}")
+                        disconnect()
+                        return@launch
+                    } else {
+                        // Don't tear down a still-connected GATT link after a single
+                        // missing response. Let the next normal poll re-establish activity.
+                        delay(500)
+                    }
                 }
                 delay(50)
             }
