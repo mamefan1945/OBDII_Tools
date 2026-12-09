@@ -121,6 +121,8 @@ fun SessionScreen(
     var shareIncludeCvt by remember { mutableStateOf(true) }
     var shareIncludeGps by remember { mutableStateOf(true) }
     var shareIncludeMazdaTcm by remember { mutableStateOf(true) }
+    var shareIncludeDiagnostics by remember { mutableStateOf(true) }
+    var shareIncludeMotion by remember { mutableStateOf(true) }
     var includeVehicle by remember { mutableStateOf(true) }
     var includeStats by remember { mutableStateOf(true) }
     var includeTelemetry by remember { mutableStateOf(true) }
@@ -135,6 +137,8 @@ fun SessionScreen(
                 withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(context, "Backup saved", android.widget.Toast.LENGTH_LONG).show()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(context, "Backup failed: " + (e.message ?: "Unable to save file"), android.widget.Toast.LENGTH_LONG).show()
@@ -150,6 +154,8 @@ fun SessionScreen(
                 withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(context, "Restored $imported session(s); skipped $skipped already-existing session(s)", android.widget.Toast.LENGTH_LONG).show()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     android.widget.Toast.makeText(context, "Import failed: " + (e.message ?: "Invalid file"), android.widget.Toast.LENGTH_LONG).show()
@@ -280,6 +286,14 @@ fun SessionScreen(
                         Checkbox(checked = shareIncludeMazdaTcm, onCheckedChange = { shareIncludeMazdaTcm = it })
                         Text("Mazda transmission gear and fluid temperature")
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = shareIncludeDiagnostics, onCheckedChange = { shareIncludeDiagnostics = it })
+                        Text("Diagnostic events and scan details")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = shareIncludeMotion, onCheckedChange = { shareIncludeMotion = it })
+                        Text("Accelerometer and gyroscope data")
+                    }
                     Text("GPS data can reveal travel history and precise locations.")
                 }
             },
@@ -294,6 +308,8 @@ fun SessionScreen(
                         includeCvtTelemetry = shareIncludeCvt,
                         includeGps = shareIncludeGps,
                         includeMazdaTcmTelemetry = shareIncludeMazdaTcm,
+                        includeDiagnostics = shareIncludeDiagnostics,
+                        includeMotionTelemetry = shareIncludeMotion,
                     )
                     scope.launch(Dispatchers.IO) {
                         val intent = SessionExporter.buildShareIntent(context, session, dataPoints, options)

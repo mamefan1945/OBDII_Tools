@@ -128,58 +128,28 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch {
             repository.connectionState.collect { state ->
                 when (state) {
+                    is ConnectionState.Connecting -> {
+                        vinFetchJob?.cancel()
+                        profilePidJob?.cancel()
+                        profilePidJob = null
+                        vinRepository.clearCache()
+                        repository.setVehicleIdentity(null)
+                        _vinInfo.value = null
+                        _vinLoading.value = false
+                    }
                     is ConnectionState.Connected -> {
                         vinFetchJob?.cancel()
+                        // Always read the newly connected car; never reuse a VIN
+                        // cached for an earlier adapter/session.
+                        vinRepository.clearCache()
+                        repository.setVehicleIdentity(null)
+                        _vinInfo.value = null
+                        profilePidJob?.cancel()
+                        profilePidJob = null
                         vinFetchJob = viewModelScope.launch {
                             _vinLoading.value = true
                             try {
-                                val info = vinRepository.fetchAndDecodeVin()
-                                _vinInfo.value = info
-                                repository.setVehicleIdentity(
-                                    vin = info?.vin,
-                                    make = info?.make.orEmpty(),
-                                    model = info?.model.orEmpty(),
-                                )
-                                if (info != null && (info.vin.isNotBlank() || info.make.isNotBlank() || info.model.isNotBlank())) {
-                                    sessionRepository.updateCurrentSessionMakeModel(info.make, info.model, info.vin)
-                                }
-                                // Create/update the profile as soon as VIN decoding
-                                // identifies the vehicle; Deep Scan is not required.
-                                if (info != null && info.vin.isNotBlank()) {
-                                    vehicleDiscoveryRepository.recordScan(
-                                        vin = info.vin,
-                                        items = emptyList(),
-                                        ecuCount = 0,
-                                        make = info.make,
-                                        model = info.model,
-                                        year = info.year,
-                                    )
-                                    profilePidJob?.cancel()
-                                    profilePidJob = viewModelScope.launch {
-                                        repository.confirmedPids.collect { confirmed ->
-                                            val definitions = AllPidDefinitions.ALL
-                                                .filter { it.command in confirmed }
-                                            val items = definitions.map { definition ->
-                                                VehicleDiscoveryItem(
-                                                    key = "7DF:${definition.command}",
-                                                    name = definition.name,
-                                                    ecuAddress = "7DF",
-                                                    category = definition.category.label,
-                                                    known = true,
-                                                    status = "Confirmed by normal live polling",
-                                                )
-                                            }
-                                            vehicleDiscoveryRepository.recordScan(
-                                                vin = info.vin,
-                                                items = items,
-                                                ecuCount = 0,
-                                                make = info.make,
-                                                model = info.model,
-                                                year = info.year,
-                                            )
-                                        }
-                                    }
-                                }
+                                applyVinInfo(vinRepository.fetchAndDecodeVin())
                             } finally {
                                 _vinLoading.value = false
                             }
@@ -335,9 +305,56 @@ class MainViewModel @Inject constructor(
             vinRepository.clearCache()
             _vinLoading.value = true
             try {
-                _vinInfo.value = vinRepository.fetchAndDecodeVin()
+                applyVinInfo(vinRepository.fetchAndDecodeVin())
             } finally {
                 _vinLoading.value = false
+            }
+        }
+    }
+
+    private suspend fun applyVinInfo(info: VinInfo?) {
+        _vinInfo.value = info
+        repository.setVehicleIdentity(
+            vin = info?.vin,
+            make = info?.make.orEmpty(),
+            model = info?.model.orEmpty(),
+        )
+        if (info != null && (info.vin.isNotBlank() || info.make.isNotBlank() || info.model.isNotBlank())) {
+            sessionRepository.updateCurrentSessionMakeModel(info.make, info.model, info.vin)
+        }
+        profilePidJob?.cancel()
+        profilePidJob = null
+        if (info != null && info.vin.isNotBlank()) {
+            vehicleDiscoveryRepository.recordScan(
+                vin = info.vin,
+                items = emptyList(),
+                ecuCount = 0,
+                make = info.make,
+                model = info.model,
+                year = info.year,
+            )
+            profilePidJob = viewModelScope.launch {
+                repository.confirmedPids.collect { confirmed ->
+                    val definitions = AllPidDefinitions.ALL.filter { it.command in confirmed }
+                    val items = definitions.map { definition ->
+                        VehicleDiscoveryItem(
+                            key = "7DF:${definition.command}",
+                            name = definition.name,
+                            ecuAddress = "7DF",
+                            category = definition.category.label,
+                            known = true,
+                            status = "Confirmed by normal live polling",
+                        )
+                    }
+                    vehicleDiscoveryRepository.recordScan(
+                        vin = info.vin,
+                        items = items,
+                        ecuCount = 0,
+                        make = info.make,
+                        model = info.model,
+                        year = info.year,
+                    )
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.obdiitools.data
 
 import com.obdiitools.bluetooth.OBDRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -114,10 +115,10 @@ class VinRepository @Inject constructor(
                 i += 2
             }
         }
-        return vinChars.takeIf { it.length == 17 }
+        return vinChars.takeIf { it.matches(Regex("^[A-HJ-NPR-Z0-9]{17}$")) }
     }
 
-    fun clearCache() { cached = null }
+    fun clearCache() { cached = null; lastVinSource = "Unknown" }
 
     suspend fun runDiagnostic(ecuAddress: String = "7E0", cachedVin: String? = null): VinDiagnostic = withContext(Dispatchers.IO) {
         var diag = VinDiagnostic()
@@ -160,29 +161,35 @@ class VinRepository @Inject constructor(
                 try {
                     val url = URL("https://vpic.nhtsa.dot.gov/api/vehicles/decodevin/$vin?format=json")
                     val conn = url.openConnection() as HttpURLConnection
-                    conn.connectTimeout = 6000
-                    conn.readTimeout   = 6000
-                    val status = conn.responseCode
-                    diag = diag.copy(nhtsaHttpStatus = status)
-                    if (status == 200) {
-                        val body = conn.inputStream.bufferedReader().readText()
-                        val results = JSONObject(body).getJSONArray("Results")
-                        fun field(v: String): String? {
-                            for (i in 0 until results.length()) {
-                                val o = results.getJSONObject(i)
-                                if (o.getString("Variable") == v) {
-                                    val s = o.getString("Value")
-                                    return if (s == "null" || s.isBlank()) null else s
+                    try {
+                        conn.connectTimeout = 6000
+                        conn.readTimeout = 6000
+                        val status = conn.responseCode
+                        diag = diag.copy(nhtsaHttpStatus = status)
+                        if (status == 200) {
+                            val body = conn.inputStream.bufferedReader().use { it.readText() }
+                            val results = JSONObject(body).getJSONArray("Results")
+                            fun field(v: String): String? {
+                                for (i in 0 until results.length()) {
+                                    val o = results.getJSONObject(i)
+                                    if (o.getString("Variable") == v) {
+                                        val s = o.getString("Value")
+                                        return if (s == "null" || s.isBlank()) null else s
+                                    }
                                 }
+                                return null
                             }
-                            return null
+                            diag = diag.copy(
+                                nhtsaMake = field("Make"),
+                                nhtsaModel = field("Model"),
+                                nhtsaYear = field("Model Year"),
+                            )
                         }
-                        diag = diag.copy(
-                            nhtsaMake  = field("Make"),
-                            nhtsaModel = field("Model"),
-                            nhtsaYear  = field("Model Year"),
-                        )
+                    } finally {
+                        conn.disconnect()
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (e: Exception) {
                     diag = diag.copy(nhtsaError = e.message ?: "Unknown error")
                 }
@@ -200,35 +207,41 @@ class VinRepository @Inject constructor(
                 val byte = dataHex.substring(i, i + 2).toIntOrNull(16) ?: return null
                 if (byte in 0x20..0x7E) append(byte.toChar())
             }
-        }.takeIf { it.length == 17 }
+        }.takeIf { it.matches(Regex("^[A-HJ-NPR-Z0-9]{17}$")) }
     }
 
     private suspend fun decodeViaNhtsa(vin: String): VinInfo? = withContext(Dispatchers.IO) {
         try {
             val url = URL("https://vpic.nhtsa.dot.gov/api/vehicles/decodevin/$vin?format=json")
             val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 5000
-            conn.readTimeout = 5000
-            if (conn.responseCode != 200) return@withContext null
-            val body = conn.inputStream.bufferedReader().readText()
-            val results = JSONObject(body).getJSONArray("Results")
-            fun field(variable: String): String {
-                for (i in 0 until results.length()) {
-                    val obj = results.getJSONObject(i)
-                    if (obj.getString("Variable") == variable) {
-                        val v = obj.getString("Value")
-                        return if (v == "null" || v.isBlank()) "" else v
+            try {
+                conn.connectTimeout = 5000
+                conn.readTimeout = 5000
+                if (conn.responseCode != 200) return@withContext null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val results = JSONObject(body).getJSONArray("Results")
+                fun field(variable: String): String {
+                    for (i in 0 until results.length()) {
+                        val obj = results.getJSONObject(i)
+                        if (obj.getString("Variable") == variable) {
+                            val v = obj.getString("Value")
+                            return if (v == "null" || v.isBlank()) "" else v
+                        }
                     }
+                    return ""
                 }
-                return ""
+                VinInfo(
+                    vin = vin,
+                    make = field("Make"),
+                    model = field("Model"),
+                    year = field("Model Year"),
+                    trim = field("Trim"),
+                )
+            } finally {
+                conn.disconnect()
             }
-            VinInfo(
-                vin   = vin,
-                make  = field("Make"),
-                model = field("Model"),
-                year  = field("Model Year"),
-                trim  = field("Trim"),
-            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             null
         }

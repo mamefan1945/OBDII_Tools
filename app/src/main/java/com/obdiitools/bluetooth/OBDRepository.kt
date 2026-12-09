@@ -49,6 +49,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
@@ -214,7 +216,12 @@ class OBDRepository @Inject constructor(
                     append("; wheel_spread_kph=").append(reading.wheelSpreadKph)
                 }
             }
-            scope.launch { sessionRepository.recordDiagnosticEvent("VEHICLE_SPEED_SOURCE", detail) }
+            val expectedSessionId = activeSessionId
+            scope.launch {
+                sessionRepository.recordDiagnosticEvent(
+                    "VEHICLE_SPEED_SOURCE", detail, expectedSessionId = expectedSessionId
+                )
+            }
         }
     }
 
@@ -269,8 +276,11 @@ class OBDRepository @Inject constructor(
 
     fun clearTripSummary() { _lastTripSummary.value = null }
 
-    private var connection: OBDConnection? = null
+    @Volatile private var connection: OBDConnection? = null
+    @Volatile private var activeDeviceAddress: String? = null
+    @Volatile private var activeDeviceIsBle: Boolean? = null
     @Volatile private var activeSessionId: Long? = null
+    @Volatile private var disconnectFinalizationJob: Job? = null
     private val pendingFuelProbeDiagnostics = mutableListOf<String>()
     private val lastFuelPidPollDiagnosticAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile private var lastFuelPidAdapterRecoveryAtMs = 0L
@@ -278,6 +288,7 @@ class OBDRepository @Inject constructor(
     private val adaptivePidScheduler = com.obdiitools.obd.AdaptivePidPollingScheduler(maxRequestsPerPass = 4)
     private val lastAdaptivePollAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val connectMutex = Mutex()
     private val notifId = AtomicInteger(2000)
 
     @Volatile private var pollingPaused = false
@@ -388,16 +399,16 @@ class OBDRepository @Inject constructor(
                     results += command to raw
                 }
             } finally {
-                // Close the temporary Nissan diagnostic session before restoring
-                // the app's functional request header and automatic flow control.
-                if (sessionAttempted) {
-                    val closeRaw = runCatching {
-                        tx.queryLines("1081", 1200).joinToString(" | ")
-                            .ifBlank { "NO DATA / no adapter response" }
-                    }.getOrDefault("ERROR: failed to send session-close command")
-                    results += "1081" to closeRaw
-                }
+                // Close any opened Nissan diagnostic session even when the scan
+                // is cancelled, then restore the functional OBD adapter state.
                 withContext(NonCancellable + Dispatchers.IO) {
+                    if (sessionAttempted) {
+                        val closeRaw = runCatching {
+                            tx.queryLines("1081", 1200).joinToString(" | ")
+                                .ifBlank { "NO DATA / no adapter response" }
+                        }.getOrDefault("ERROR: failed to send session-close command")
+                        results += "1081" to closeRaw
+                    }
                     runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
@@ -467,14 +478,14 @@ class OBDRepository @Inject constructor(
                     results += command to raw
                 }
             } finally {
-                if (sessionAttempted) {
-                    val closeRaw = runCatching {
-                        tx.queryLines("1081", 1200).joinToString("\n")
-                            .ifBlank { "NO DATA / no adapter response" }
-                    }.getOrDefault("ERROR: failed to send session-close command")
-                    results += "1081" to closeRaw
-                }
                 withContext(NonCancellable + Dispatchers.IO) {
+                    if (sessionAttempted) {
+                        val closeRaw = runCatching {
+                            tx.queryLines("1081", 1200).joinToString("\n")
+                                .ifBlank { "NO DATA / no adapter response" }
+                        }.getOrDefault("ERROR: failed to send session-close command")
+                        results += "1081" to closeRaw
+                    }
                     runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
@@ -1146,118 +1157,194 @@ class OBDRepository @Inject constructor(
 
     @SuppressLint("MissingPermission")
     suspend fun connect(deviceInfo: BluetoothDeviceInfo) {
-        mazdaCx5PollingEnabled = false
-        _mazdaCx5DashboardData.value = null
-        lastMazdaGearPollAtMs = 0L
-        lastMazdaTemperaturePollAtMs = 0L
-        lastMazdaGearFailureAtMs = 0L
-        lastMazdaTemperatureFailureAtMs = 0L
-        mazdaGearCapturedAtMs = null
-        mazdaTemperatureCapturedAtMs = null
-        _connectionState.value = ConnectionState.Connecting(deviceInfo.name, deviceInfo.address)
-        withContext(Dispatchers.IO) {
-            var candidateConnection: OBDConnection? = null
-            try {
-                val device = scanner.getRemoteDevice(deviceInfo.address)
-                    ?: throw Exception("Device not found")
-                scanner.adapter?.cancelDiscovery()
+        connectMutex.withLock {
+            val state = _connectionState.value
+            if (connection?.isConnected == true &&
+                state is ConnectionState.Connected &&
+                activeDeviceAddress == deviceInfo.address &&
+                activeDeviceIsBle == deviceInfo.isBle
+            ) return@withLock
 
-                val conn: OBDConnection = SerializedOBDConnection(
-                    if (deviceInfo.isBle) {
-                        ELM327BleConnection(context, device)
-                    } else {
-                        val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                        try {
-                            socket.connect()
-                        } catch (error: Exception) {
-                            runCatching { socket.close() }
-                            throw error
+            // Replace any previous adapter/session cleanly before opening another.
+            if (connection != null || activeSessionId != null) disconnect()
+            // Finish the previous session before creating a new one, so its final
+            // disconnect event cannot be attached to (or lost behind) the next trip.
+            disconnectFinalizationJob?.join()
+            // Reset vehicle-specific state before opening a new adapter session.
+            setVehicleIdentity(null)
+            lastObdSpeedKph = null
+            lastObdSpeedCapturedAtMs = null
+            lastReportedVehicleSpeedSource = null
+            lastFuelPidPollDiagnosticAtMs.clear()
+            lastFuelPidAdapterRecoveryAtMs = 0L
+            lastAmbientTempDiagnosticAtMs = 0L
+            _vehicleSpeed.value = null
+            _obdData.value = OBDData()
+            _livePidValues.value = emptyMap()
+            _nissanCvt7Data.value = com.obdiitools.obd.CVTData()
+            _nissanCvt7EcuAddress.value = null
+            _nissanCvt7Status.value = "Waiting for Nissan vehicle identification…"
+            _nissanCvt7Diagnostics.value = "Waiting for first live poll…"
+            isNissanVehicle = false
+            mazdaCx5PollingEnabled = false
+            _mazdaCx5DashboardData.value = null
+            lastMazdaGearPollAtMs = 0L
+            lastMazdaTemperaturePollAtMs = 0L
+            lastMazdaGearFailureAtMs = 0L
+            lastMazdaTemperatureFailureAtMs = 0L
+            mazdaGearCapturedAtMs = null
+            mazdaTemperatureCapturedAtMs = null
+            _connectionState.value = ConnectionState.Connecting(deviceInfo.name, deviceInfo.address)
+            withContext(Dispatchers.IO) {
+                var candidateConnection: OBDConnection? = null
+                var candidateSessionId: Long? = null
+                try {
+                    val device = scanner.getRemoteDevice(deviceInfo.address)
+                        ?: throw Exception("Device not found")
+                    scanner.adapter?.cancelDiscovery()
+
+                    val conn: OBDConnection = SerializedOBDConnection(
+                        if (deviceInfo.isBle) {
+                            ELM327BleConnection(context, device)
+                        } else {
+                            val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                            try {
+                                socket.connect()
+                            } catch (error: Exception) {
+                                runCatching { socket.close() }
+                                throw error
+                            }
+                            ELM327Connection(socket)
                         }
-                        ELM327Connection(socket)
-                    }
-                )
-
-                candidateConnection = conn
-                val initialized = conn.initialize()
-                if (!initialized) {
-                    conn.close()
-                    _connectionState.value = ConnectionState.Error(
-                        "Connected to ${deviceInfo.name}, but the OBD adapter did not respond. Check that it is powered on and fully plugged into the vehicle, then try again."
                     )
-                    return@withContext
-                }
 
-                capabilityTracker.reset()
-                _confirmedPids.value = emptySet()
-                val supported = conn.querySupportedPids().toMutableSet()
-
-                // Restore the previously working connection-time validation:
-                // some ECUs return usable MAF/fuel-level data despite omitting
-                // those PIDs from the support bitmap. Require two decoded,
-                // plausible direct reads before adding either PID to the
-                // vehicle's supported set. This is read-only Mode 01 polling.
-                connection = conn
-                pendingFuelProbeDiagnostics.clear()
-                for (fuelPid in listOf(ELM327Protocol.PID.MAF, ELM327Protocol.PID.FUEL_LEVEL)) {
-                    val confirmed = try {
-                        validateMode01Pid("7DF", fuelPid, diagnosticLabel = "CONNECT_PROBE")
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (error: Exception) {
-                        recordFuelProbeDiagnostic("CONNECT_PROBE PID=" + fuelPid + " validation_exception=" + error.message.orEmpty().take(160))
-                        false
+                    candidateConnection = conn
+                    val initialized = conn.initialize()
+                    if (!initialized) {
+                        conn.close()
+                        _connectionState.value = ConnectionState.Error(
+                            "Connected to ${deviceInfo.name}, but the OBD adapter did not respond. Check that it is powered on and fully plugged into the vehicle, then try again."
+                        )
+                        return@withContext
                     }
-                    if (confirmed) supported.add(fuelPid)
-                }
-                _supportedPids.value = supported
 
-                // Refresh EIA gas price at the start of every session
-                val prefs = preferencesRepository.userPreferences.first()
-                if (prefs.fuelPriceMode == FuelPriceMode.EIA_AVERAGE && prefs.eiaApiKey.isNotBlank()) {
-                    val price = eiaRepository.fetchRegularGasolinePriceUsdPerGallon(prefs.eiaApiKey)
-                    if (price != null) preferencesRepository.setEiaFuelPrice(price, System.currentTimeMillis())
-                }
+                    capabilityTracker.reset()
+                    _confirmedPids.value = emptySet()
+                    val supported = conn.querySupportedPids().toMutableSet()
 
-                connection = conn
-                _connectionState.value = ConnectionState.Connected(deviceInfo.name, deviceInfo.address)
-                _lastTripSummary.value = null
-                val adapterIdentity = conn.withTransaction {
-                    query("ATI", 1200).trim().take(256) to query("AT@1", 1200).trim().take(256)
+                    // Restore the previously working connection-time validation:
+                    // some ECUs return usable MAF/fuel-level data despite omitting
+                    // those PIDs from the support bitmap. Require two decoded,
+                    // plausible direct reads before adding either PID to the
+                    // vehicle's supported set. This is read-only Mode 01 polling.
+                    connection = conn
+                    pendingFuelProbeDiagnostics.clear()
+                    for (fuelPid in listOf(ELM327Protocol.PID.MAF, ELM327Protocol.PID.FUEL_LEVEL)) {
+                        val confirmed = try {
+                            validateMode01Pid("7DF", fuelPid, diagnosticLabel = "CONNECT_PROBE")
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            recordFuelProbeDiagnostic("CONNECT_PROBE PID=" + fuelPid + " validation_exception=" + error.message.orEmpty().take(160))
+                            false
+                        }
+                        if (confirmed) supported.add(fuelPid)
+                    }
+                    _supportedPids.value = supported
+
+                    // Refresh EIA gas price at the start of every session
+                    val prefs = preferencesRepository.userPreferences.first()
+                    if (prefs.fuelPriceMode == FuelPriceMode.EIA_AVERAGE && prefs.eiaApiKey.isNotBlank()) {
+                        val price = eiaRepository.fetchRegularGasolinePriceUsdPerGallon(prefs.eiaApiKey)
+                        if (price != null) preferencesRepository.setEiaFuelPrice(price, System.currentTimeMillis())
+                    }
+
+                    connection = conn
+                    _lastTripSummary.value = null
+                    val adapterIdentity = conn.withTransaction {
+                        query("ATI", 1200).trim().take(256) to query("AT@1", 1200).trim().take(256)
+                    }
+                    val startedSessionId = sessionRepository.startSession(
+                        deviceName = deviceInfo.name,
+                        deviceAddress = deviceInfo.address,
+                        transport = if (deviceInfo.isBle) "BLE" else "Bluetooth Classic",
+                        adapterAti = adapterIdentity.first,
+                        adapterDescription = adapterIdentity.second,
+                        adapterManufacturerData = deviceInfo.manufacturerDataHex,
+                        adapterServiceUUIDs = deviceInfo.serviceUUIDs.joinToString(","),
+                        adapterRssi = deviceInfo.rssi,
+                    )
+                    candidateSessionId = startedSessionId
+                    activeSessionId = startedSessionId
+                    pendingFuelProbeDiagnostics.toList().forEach { stored ->
+                        val eventType = stored.substringBefore(' ')
+                            .takeIf { it.endsWith("_PID_PROBE") } ?: "MODE01_PID_PROBE"
+                        val detail = stored.removePrefix("$eventType ").ifBlank { stored }
+                        sessionRepository.recordDiagnosticEvent(eventType, detail)
+                    }
+                    pendingFuelProbeDiagnostics.clear()
+                    // The VIN observer runs on Connected; publish only after the session exists.
+                    activeDeviceAddress = deviceInfo.address
+                    activeDeviceIsBle = deviceInfo.isBle
+                    _connectionState.value = ConnectionState.Connected(deviceInfo.name, deviceInfo.address)
+                    startPolling()
+                    if (isNissanVehicle) startNissanCvt7SessionPolling()
+                    candidateConnection = null
+                } catch (cancelled: CancellationException) {
+                    pollingJob?.cancel()
+                    pollingJob = null
+                    stopNissanCvt7SessionPolling()
+                    candidateConnection?.let { candidate ->
+                        candidate.close()
+                        if (connection === candidate) {
+                        connection = null
+                        activeDeviceAddress = null
+                        activeDeviceIsBle = null
+                    }
+                    }
+                    candidateSessionId?.let { sessionId ->
+                        if (activeSessionId == sessionId) activeSessionId = null
+                        withContext(NonCancellable) {
+                            runCatching {
+                                sessionRepository.recordDiagnosticEvent(
+                                    "OBD_CONNECT_ABORTED", "Connection setup cancelled",
+                                    expectedSessionId = sessionId,
+                                )
+                            }
+                            runCatching { sessionRepository.endSession(sessionId) }
+                        }
+                    }
+                    _connectionState.value = ConnectionState.Disconnected
+                    throw cancelled
+                } catch (e: Exception) {
+                    pollingJob?.cancel()
+                    pollingJob = null
+                    stopNissanCvt7SessionPolling()
+                    candidateConnection?.let { candidate ->
+                        candidate.close()
+                        if (connection === candidate) {
+                        connection = null
+                        activeDeviceAddress = null
+                        activeDeviceIsBle = null
+                    }
+                    }
+                    candidateSessionId?.let { sessionId ->
+                        if (activeSessionId == sessionId) activeSessionId = null
+                        withContext(NonCancellable) {
+                            runCatching {
+                                sessionRepository.recordDiagnosticEvent(
+                                    "OBD_CONNECT_ABORTED",
+                                    "Connection setup failed: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(160)}",
+                                    expectedSessionId = sessionId,
+                                )
+                            }
+                            runCatching { sessionRepository.endSession(sessionId) }
+                        }
+                    }
+                    _connectionState.value = ConnectionState.Error(
+                        friendlyBluetoothConnectionError(deviceInfo.name, e)
+                    )
                 }
-                activeSessionId = sessionRepository.startSession(
-                    deviceName = deviceInfo.name,
-                    deviceAddress = deviceInfo.address,
-                    transport = if (deviceInfo.isBle) "BLE" else "Bluetooth Classic",
-                    adapterAti = adapterIdentity.first,
-                    adapterDescription = adapterIdentity.second,
-                    adapterManufacturerData = deviceInfo.manufacturerDataHex,
-                    adapterServiceUUIDs = deviceInfo.serviceUUIDs.joinToString(","),
-                    adapterRssi = deviceInfo.rssi,
-                )
-                pendingFuelProbeDiagnostics.toList().forEach { stored ->
-                    val eventType = stored.substringBefore(' ')
-                        .takeIf { it.endsWith("_PID_PROBE") } ?: "MODE01_PID_PROBE"
-                    val detail = stored.removePrefix("$eventType ").ifBlank { stored }
-                    sessionRepository.recordDiagnosticEvent(eventType, detail)
-                }
-                pendingFuelProbeDiagnostics.clear()
-                startPolling()
-                if (isNissanVehicle) startNissanCvt7SessionPolling()
-                candidateConnection = null
-            } catch (cancelled: CancellationException) {
-                candidateConnection?.let { candidate ->
-                    candidate.close()
-                    if (connection === candidate) connection = null
-                }
-                throw cancelled
-            } catch (e: Exception) {
-                candidateConnection?.let { candidate ->
-                    candidate.close()
-                    if (connection === candidate) connection = null
-                }
-                _connectionState.value = ConnectionState.Error(
-                    friendlyBluetoothConnectionError(deviceInfo.name, e)
-                )
             }
         }
     }
@@ -1298,6 +1385,8 @@ class OBDRepository @Inject constructor(
         pollingPaused = pollingPauseCount.get() > 0  // outstanding operations retain their pause ownership
         connection?.close()
         connection = null
+        activeDeviceAddress = null
+        activeDeviceIsBle = null
         _connectionState.value = ConnectionState.Disconnected
         _mazdaCx5DashboardData.value = null
         lastMazdaGearPollAtMs = 0L
@@ -1308,11 +1397,20 @@ class OBDRepository @Inject constructor(
         mazdaTemperatureCapturedAtMs = null
         _obdData.value = OBDData()
         _livePidValues.value = emptyMap()
+        lastObdSpeedKph = null
+        lastObdSpeedCapturedAtMs = null
+        lastReportedVehicleSpeedSource = null
+        _vehicleSpeed.value = null
+        _nissanCvt7Data.value = com.obdiitools.obd.CVTData()
+        _nissanCvt7EcuAddress.value = null
+        _nissanCvt7Status.value = "Waiting for Nissan vehicle identification…"
+        _nissanCvt7Diagnostics.value = "Waiting for first live poll…"
         _lowVoltageWarning.value = false
         _supportedPids.value = emptySet()
         capabilityTracker.reset()
         _confirmedPids.value = emptySet()
         _readinessStatus.value = null
+        _dtcList.value = emptyList()
         _freezeFrames.value = emptyList()
         _activeAlerts.value = emptySet()
         _customPidValues.value = emptyMap()
@@ -1322,9 +1420,14 @@ class OBDRepository @Inject constructor(
         // Otherwise the event can race endSession(), land in the pending queue,
         // and be attached to the next vehicle's session instead.
         if (endingSessionId != null) {
-            scope.launch {
-                sessionRepository.recordDiagnosticEvent("OBD_DISCONNECTED", "Adapter disconnected")
-                _lastTripSummary.value = sessionRepository.endSession(endingSessionId)
+            disconnectFinalizationJob = scope.launch {
+                try {
+                    sessionRepository.recordDiagnosticEvent(
+                        "OBD_DISCONNECTED", "Adapter disconnected", expectedSessionId = endingSessionId
+                    )
+                } finally {
+                    _lastTripSummary.value = sessionRepository.endSession(endingSessionId)
+                }
             }
         }
     }
@@ -1338,6 +1441,7 @@ class OBDRepository @Inject constructor(
     private fun startNissanCvt7SessionPolling() {
         if (!isNissanVehicle || connection?.isConnected != true || nissanCvt7PollingJob?.isActive == true) return
         val connectedAdapter = connection ?: return
+        val recordingSessionId = activeSessionId ?: return
         nissanCvt7PollingJob = scope.launch {
             _nissanCvt7Status.value = "Searching for the Nissan CVT7 transmission controller…"
             var discovery: com.obdiitools.obd.NissanCvt7DiscoveryResult? = null
@@ -1357,6 +1461,7 @@ class OBDRepository @Inject constructor(
                     sessionRepository.recordDiagnosticEvent(
                         "NISSAN_CVT7_DISCOVERY_FAILED",
                         _nissanCvt7Status.value,
+                        expectedSessionId = recordingSessionId,
                     )
                     delay(30_000)
                 }
@@ -1370,11 +1475,12 @@ class OBDRepository @Inject constructor(
                 val capturedAtMs = System.currentTimeMillis()
                 val decoded = toNissanCvtData(sample)
                 _nissanCvt7Data.value = decoded
-                sessionRepository.recordCvtData(decoded, capturedAtMs)
+                sessionRepository.recordCvtData(decoded, capturedAtMs, recordingSessionId)
                 sessionRepository.recordDiagnosticPayload(
                     "NISSAN_TCM_2101_RAW",
                     "ECU=" + confirmed.ecuAddress + "; request=2101; byte15_speed_kph=" + sample.vehicleSpeedKph + "; captured_at_ms=" + capturedAtMs,
                     confirmed.liveRawResponse,
+                    expectedSessionId = recordingSessionId,
                 )
             }
 
@@ -1392,11 +1498,12 @@ class OBDRepository @Inject constructor(
                     nissanCvt7SuccessCount++
                     val decoded = toNissanCvtData(sample)
                     _nissanCvt7Data.value = decoded
-                    sessionRepository.recordCvtData(decoded, capturedAtMs)
+                    sessionRepository.recordCvtData(decoded, capturedAtMs, recordingSessionId)
                     sessionRepository.recordDiagnosticPayload(
                         "NISSAN_TCM_2101_RAW",
                         "ECU=" + confirmed.ecuAddress + "; request=2101; byte15_speed_kph=" + sample.vehicleSpeedKph + "; captured_at_ms=" + capturedAtMs,
                         result.rawResponse,
+                        expectedSessionId = recordingSessionId,
                     )
                 } else {
                     nissanCvt7FailureCount++
@@ -1425,6 +1532,7 @@ class OBDRepository @Inject constructor(
                             "Window totals: successful=${nissanCvt7SuccessCount}, failed=${nissanCvt7FailureCount}; " +
                                 "failure_types=${nissanCvt7FailureReasons.entries.joinToString { "${it.key}=${it.value}" }}; " +
                                 "latest=${result.parseStatus}; raw=${result.rawResponse.take(300)}",
+                            expectedSessionId = recordingSessionId,
                         )
                     }
                     nissanCvt7FailureCount = 0
@@ -1632,6 +1740,8 @@ class OBDRepository @Inject constructor(
     private suspend fun pollAllPidsLocked(conn: OBDConnection) {
         if (pollingPaused) return
         val supported = _supportedPids.value
+        // Bind persisted samples to the session that owned this poll cycle.
+        val recordingSessionId = activeSessionId
 
         fun filterPids(pids: List<String>) =
             ELM327Protocol.filterSupportedPids(pids, supported)
@@ -1642,11 +1752,11 @@ class OBDRepository @Inject constructor(
         // which can poison the following reads. Query each PID independently.
         val fastPids = filterPids(ELM327Protocol.FAST_PIDS)
         if (fastPids.isNotEmpty()) {
-            pollSequential(conn, fastPids)
+            pollSequential(conn, fastPids, recordingSessionId)
         }
 
         // --- Mazda CX-5 TCM data (serialized with all other adapter I/O) ---
-        pollMazdaCx5Transmission(conn)
+        pollMazdaCx5Transmission(conn, recordingSessionId)
 
         // Spread slow standard PIDs across cycles rather than issuing a long
         // burst every fifth cycle. That burst starved the next speed request.
@@ -1657,7 +1767,7 @@ class OBDRepository @Inject constructor(
                 slowPids[(slowPidCursor + offset) % slowPids.size]
             }
             slowPidCursor = (slowPidCursor + batchSize) % slowPids.size
-            pollSequential(conn, batch)
+            pollSequential(conn, batch, recordingSessionId)
         }
 
         // Learned and custom PID probes remain lower priority and rate-limited.
@@ -1681,8 +1791,12 @@ class OBDRepository @Inject constructor(
         }
 
         // --- Session data point every 5th cycle (~1s) ---
-        if (pollCycleCount % 5 == 0) {
-            scope.launch { sessionRepository.recordDataPoint(_obdData.value, _vehicleSpeed.value) }
+        if (pollCycleCount % 5 == 0 && recordingSessionId != null) {
+            sessionRepository.recordDataPoint(
+                _obdData.value,
+                _vehicleSpeed.value,
+                expectedSessionId = recordingSessionId,
+            )
         }
 
         pollCycleCount = (pollCycleCount + 1) % 150
@@ -1702,19 +1816,25 @@ class OBDRepository @Inject constructor(
         key: String,
         eventType: String,
         detail: String,
+        recordingSessionId: Long?,
     ) {
         val now = SystemClock.elapsedRealtime()
         val previous = lastMazdaDiagnosticEventAtMs[key]
         if (previous != null && now - previous < MAZDA_DIAGNOSTIC_EVENT_INTERVAL_MS) return
         lastMazdaDiagnosticEventAtMs[key] = now
-        sessionRepository.recordDiagnosticEvent(eventType, detail)
+        sessionRepository.recordDiagnosticEvent(
+            eventType, detail, expectedSessionId = recordingSessionId
+        )
     }
 
     /**
      * Polls confirmed Mazda CX-5 TCM data and the four documented DSC wheel-speed
      * identifiers. All reads run inside the normal serialized polling transaction.
      */
-    private suspend fun pollMazdaCx5Transmission(conn: OBDConnection) {
+    private suspend fun pollMazdaCx5Transmission(
+        conn: OBDConnection,
+        recordingSessionId: Long?,
+    ) {
         if (!mazdaCx5PollingEnabled || pollingPaused) return
         val now = SystemClock.elapsedRealtime()
         val gearDue = now - lastMazdaGearPollAtMs >= MAZDA_GEAR_POLL_INTERVAL_MS &&
@@ -1759,7 +1879,8 @@ class OBDRepository @Inject constructor(
                     recordMazdaDiagnosticEventThrottled(
                         key = "1E12:${raw.trim().uppercase()}",
                         eventType = classifyMazdaReadFailure(raw, "MAZDA_TCM_READ_FAILED"),
-                        detail = "ECU=7E1 DID=1E12 raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
+                        detail = "ECU=7E1 DID=1E12 raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}",
+                        recordingSessionId = recordingSessionId,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1769,7 +1890,8 @@ class OBDRepository @Inject constructor(
                 recordMazdaDiagnosticEventThrottled(
                     key = "1E12:ERROR:${error.javaClass.simpleName}",
                     eventType = "MAZDA_TCM_READ_ERROR",
-                    detail = "ECU=7E1 DID=1E12 ${error.javaClass.simpleName}: ${error.message.orEmpty().take(180)}"
+                    detail = "ECU=7E1 DID=1E12 ${error.javaClass.simpleName}: ${error.message.orEmpty().take(180)}",
+                    recordingSessionId = recordingSessionId,
                 )
             }
         }
@@ -1798,7 +1920,8 @@ class OBDRepository @Inject constructor(
                     recordMazdaDiagnosticEventThrottled(
                         key = "1E1C:${raw.trim().uppercase()}",
                         eventType = classifyMazdaReadFailure(raw, "MAZDA_TCM_READ_FAILED"),
-                        detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
+                        detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}",
+                        recordingSessionId = recordingSessionId,
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -1808,7 +1931,8 @@ class OBDRepository @Inject constructor(
                 recordMazdaDiagnosticEventThrottled(
                     key = "1E1C:ERROR:${error.javaClass.simpleName}",
                     eventType = "MAZDA_TCM_READ_ERROR",
-                    detail = "ECU=7E1 DID=1E1C ${error.javaClass.simpleName}: ${error.message.orEmpty().take(180)}"
+                    detail = "ECU=7E1 DID=1E1C ${error.javaClass.simpleName}: ${error.message.orEmpty().take(180)}",
+                    recordingSessionId = recordingSessionId,
                 )
             }
         }
@@ -1854,7 +1978,8 @@ class OBDRepository @Inject constructor(
                             } else {
                                 "MAZDA_DSC_WHEEL_SPEED_READ_FAILED"
                             },
-                            detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
+                            detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}",
+                            recordingSessionId = recordingSessionId,
                         )
                     }
                 } catch (cancelled: CancellationException) {
@@ -1864,7 +1989,8 @@ class OBDRepository @Inject constructor(
                     recordMazdaDiagnosticEventThrottled(
                         key = "DSC:$did:ERROR:${error.javaClass.simpleName}",
                         eventType = "MAZDA_DSC_WHEEL_SPEED_READ_ERROR",
-                        detail = "ECU=760 DID=$did ${error.javaClass.simpleName}: ${error.message.orEmpty().take(180)}"
+                        detail = "ECU=760 DID=$did ${error.javaClass.simpleName}: ${error.message.orEmpty().take(180)}",
+                        recordingSessionId = recordingSessionId,
                     )
                 }
             }
@@ -1938,6 +2064,7 @@ class OBDRepository @Inject constructor(
                 frontRightWheelSpeedKph = frontRightKph.takeIf { frontRightFresh },
                 rearLeftWheelSpeedKph = rearLeftKph.takeIf { rearLeftFresh },
                 rearRightWheelSpeedKph = rearRightKph.takeIf { rearRightFresh },
+                expectedSessionId = recordingSessionId,
             )
         }
     }
@@ -1979,11 +2106,12 @@ class OBDRepository @Inject constructor(
         requestedPids: List<String>,
         batchValues: Map<String, Any?>,
         batchRaw: String = "",
+        recordingSessionId: Long? = null,
     ) {
         val resolved = batchValues.toMutableMap()
         val watchedPids = setOf(ELM327Protocol.PID.MAF, ELM327Protocol.PID.FUEL_LEVEL)
         requestedPids.filter { it in watchedPids }.forEach { pid ->
-            recordFuelPollDiagnostic(pid, "MULTI", batchRaw, batchValues[pid], batchValues.containsKey(pid))
+            recordFuelPollDiagnostic(pid, "MULTI", batchRaw, batchValues[pid], batchValues.containsKey(pid), recordingSessionId)
         }
         val missingOrMalformed = requestedPids.filter { pid ->
             !batchValues.containsKey(pid) || batchValues[pid] == null
@@ -1991,9 +2119,9 @@ class OBDRepository @Inject constructor(
         for (pid in missingOrMalformed) {
             if (pollingPaused) return
             val timeoutMs = if (isFuelDiagnosticPid(pid)) 1200L else 500L
-            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs, "INDIVIDUAL_RETRY")
+            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs, "INDIVIDUAL_RETRY", recordingSessionId)
             if (isFuelDiagnosticPid(pid)) {
-                recordFuelPollDiagnostic(pid, "INDIVIDUAL_RETRY", raw, parsed, true)
+                recordFuelPollDiagnostic(pid, "INDIVIDUAL_RETRY", raw, parsed, true, recordingSessionId)
             }
             resolved[pid] = parsed
         }
@@ -2019,6 +2147,7 @@ class OBDRepository @Inject constructor(
         conn: OBDConnection,
         pid: String,
         timeoutMs: Long,
+        recordingSessionId: Long? = null,
     ): List<String> {
         return try {
             conn.queryLines(pid, timeoutMs)
@@ -2026,7 +2155,8 @@ class OBDRepository @Inject constructor(
             if (!conn.isConnected || !conn.recoverCommandMode()) throw error
             sessionRepository.recordDiagnosticEvent(
                 "OBD_PID_TRANSACTION_RETRY",
-                "PID=$pid; timeout_ms=$timeoutMs; recovered_prompt=true; original_error=${error.message.orEmpty().take(180)}"
+                "PID=$pid; timeout_ms=$timeoutMs; recovered_prompt=true; original_error=${error.message.orEmpty().take(180)}",
+                expectedSessionId = recordingSessionId,
             )
             conn.queryLines(pid, timeoutMs)
         }
@@ -2037,9 +2167,10 @@ class OBDRepository @Inject constructor(
         pid: String,
         timeoutMs: Long,
         stage: String,
+        recordingSessionId: Long? = null,
     ): Pair<String, Any?> {
         if (!isFuelDiagnosticPid(pid)) {
-            val lines = queryMode01LinesWithRecovery(conn, pid, timeoutMs)
+            val lines = queryMode01LinesWithRecovery(conn, pid, timeoutMs, recordingSessionId)
             val raw = ELM327Protocol.findPositiveMode01Response(pid, lines)
                 ?: lines.joinToString(" | ")
             return raw to ELM327Protocol.parseResponse(pid, raw)
@@ -2052,7 +2183,7 @@ class OBDRepository @Inject constructor(
         var error: String? = null
         var traceStage = stage
         try {
-            lines = queryMode01LinesWithRecovery(conn, pid, timeoutMs)
+            lines = queryMode01LinesWithRecovery(conn, pid, timeoutMs, recordingSessionId)
             traceLines = lines.map { "initial:$it" }
             selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
 
@@ -2098,7 +2229,7 @@ class OBDRepository @Inject constructor(
         } finally {
             // Preserve both the original response and any post-restore retry.
             try {
-                recordFuelPidIoTrace(pid, traceStage, timeoutMs, traceLines, selected, parsed, error)
+                recordFuelPidIoTrace(pid, traceStage, timeoutMs, traceLines, selected, parsed, error, recordingSessionId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -2115,6 +2246,7 @@ class OBDRepository @Inject constructor(
         selected: String?,
         parsed: Any?,
         error: String?,
+        recordingSessionId: Long? = null,
     ) {
         val prefix = "command=$pid; stage=$stage; timeout_ms=$timeoutMs; " +
             "line_count=${rawLines.size}; selected=${selected ?: "<none>"}; " +
@@ -2123,19 +2255,24 @@ class OBDRepository @Inject constructor(
             fuelPidEventType(pid, "IO_TRACE"),
             prefix,
             rawLines.joinToString(" | "),
+            expectedSessionId = recordingSessionId,
         )
     }
 
-    private suspend fun pollSequential(conn: OBDConnection, pids: List<String>) {
+    private suspend fun pollSequential(
+        conn: OBDConnection,
+        pids: List<String>,
+        recordingSessionId: Long?,
+    ) {
         for (pid in pids) {
             if (pollingPaused) return
             // Match the 1.2 s timeout used by the successful connection-time
             // validation for the two PIDs that were failing in normal polling.
             val timeoutMs = if (pid == ELM327Protocol.PID.MAF ||
                 pid == ELM327Protocol.PID.FUEL_LEVEL) 1200L else 1000L
-            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs, "SEQUENTIAL")
+            val (raw, parsed) = queryPolledPid(conn, pid, timeoutMs, "SEQUENTIAL", recordingSessionId)
             if (isFuelDiagnosticPid(pid)) {
-                recordFuelPollDiagnostic(pid, "SEQUENTIAL", raw, parsed, true)
+                recordFuelPollDiagnostic(pid, "SEQUENTIAL", raw, parsed, true, recordingSessionId)
             }
             if (pid == ELM327Protocol.PID.SPEED && parsed is Int) {
                 val capturedAt = System.currentTimeMillis()
@@ -2147,6 +2284,7 @@ class OBDRepository @Inject constructor(
                         selected.speedKph,
                         selected.capturedAtMs,
                         selected.source.name,
+                        expectedSessionId = recordingSessionId,
                     )
                 }
             } else if (pid == ELM327Protocol.PID.SPEED) {
@@ -2162,7 +2300,8 @@ class OBDRepository @Inject constructor(
                     val fahrenheit = celsius?.let { it * 9.0 / 5.0 + 32.0 }
                     sessionRepository.recordDiagnosticEvent(
                         "AMBIENT_TEMP_PID_SAMPLE",
-                        "PID=0146 raw=${raw.ifBlank { "<empty>" }.take(100)} parsed_c=${celsius ?: "null"} parsed_f=${fahrenheit?.let { "%.1f".format(java.util.Locale.US, it) } ?: "null"}"
+                        "PID=0146 raw=${raw.ifBlank { "<empty>" }.take(100)} parsed_c=${celsius ?: "null"} parsed_f=${fahrenheit?.let { "%.1f".format(java.util.Locale.US, it) } ?: "null"}",
+                        expectedSessionId = recordingSessionId,
                     )
                 }
             }
@@ -2190,6 +2329,7 @@ class OBDRepository @Inject constructor(
         raw: String,
         parsed: Any?,
         presentInBatch: Boolean,
+        recordingSessionId: Long? = null,
     ) {
         val now = SystemClock.elapsedRealtime()
         val diagnosticKey = "$pid:$stage"
@@ -2197,7 +2337,9 @@ class OBDRepository @Inject constructor(
         if (now - previous < 2_000L) return
         lastFuelPidPollDiagnosticAtMs[diagnosticKey] = now
         val detail = "POLL PID=$pid stage=$stage batch_contains=$presentInBatch raw=${raw.ifBlank { "<empty>" }.take(260)} parsed=${parsed?.toString() ?: "null"} plausible=${isPlausibleMode01Value(pid, parsed)}"
-        sessionRepository.recordDiagnosticEvent(fuelPidEventType(pid, "POLL"), detail)
+        sessionRepository.recordDiagnosticEvent(
+            fuelPidEventType(pid, "POLL"), detail, expectedSessionId = recordingSessionId
+        )
     }
 
     private fun isPlausibleMode01Value(pid: String, value: Any?): Boolean {
@@ -2294,23 +2436,40 @@ class OBDRepository @Inject constructor(
     // Collects all frames of a Mode 03/07 DTC response, strips ELM327 "N:" frame-index
     // prefixes, and joins the raw hex bytes into one compact string for parseDTCs().
     private suspend fun readDtcRaw(conn: OBDConnection, command: String): String {
-        val framePrefix = Regex("^[0-9A-F]:")
+        val framePrefix = Regex("(?i)^[0-9A-F]:")
+        // Preserve one line per ECU response. The CAN header is needed to
+        // distinguish its count-byte format from K-line's direct DTC pairs.
         return conn.queryLines(command, 2000)
-            .map { it.replace(" ", "").uppercase() }
-            .joinToString("") { line ->
-                if (framePrefix.containsMatchIn(line)) line.substring(2) else line
+            .map { raw ->
+                val line = raw.trim().let { if (framePrefix.containsMatchIn(it)) it.substring(2) else it }
+                line.filterNot(Char::isWhitespace).uppercase()
             }
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
     }
 
     suspend fun scanDTCs() {
         val conn = connection ?: return
+        _dtcList.value = emptyList()
+        _freezeFrames.value = emptyList()
         pausePolling()
         try {
             delay(120)
             conn.withTransaction {
                 val tx = this
-                val stored = readDtcRaw(tx, ELM327Protocol.PID.GET_STORED_DTC)
-                val pending = readDtcRaw(tx, ELM327Protocol.PID.GET_PENDING_DTC)
+                val stored: String
+                val pending: String
+                try {
+                    // Temporarily expose ECU CAN IDs so the parser can correctly
+                    // recognize CAN count bytes and keep responses from ECUs apart.
+                    tx.query("ATH1", 300)
+                    stored = readDtcRaw(tx, ELM327Protocol.PID.GET_STORED_DTC)
+                    pending = readDtcRaw(tx, ELM327Protocol.PID.GET_PENDING_DTC)
+                } finally {
+                    withContext(NonCancellable) {
+                        runCatching { tx.query("ATH0", 300) }
+                    }
+                }
                 val storedDtcs = ELM327Protocol.parseDTCs(stored, false)
                 val pendingDtcs = ELM327Protocol.parseDTCs(pending, true)
                 val allDtcs = (storedDtcs + pendingDtcs).map { dtc ->

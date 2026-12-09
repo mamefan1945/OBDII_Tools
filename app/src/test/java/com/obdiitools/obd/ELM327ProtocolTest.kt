@@ -160,10 +160,27 @@ class ELM327ProtocolTest {
     }
 
     @Test
-    fun dtcParserDecodesPositiveCanAndRepeatedFrameResponses() {
-        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs(listOf("SEARCHING...", "7E8 06 43 02 01 33 00 00").joinToString(System.lineSeparator())).map { it.code })
-        assertEquals(listOf("P0133", "P0420"), ELM327Protocol.parseDTCs(listOf("43 02 01 33", "43 02 04 20").joinToString(System.lineSeparator())).map { it.code })
-        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs("47 01 01 33", isPending = true).map { it.code })
+    fun dtcParserHandlesCanCountKLineAndSeparateEcuResponses() {
+        assertEquals(
+            listOf("P0133"),
+            ELM327Protocol.parseDTCs(
+                listOf("SEARCHING...", "7E8 06 43 02 01 33 00 00").joinToString(System.lineSeparator())
+            ).map { it.code },
+        )
+        assertEquals(
+            listOf("P0133", "P0420"),
+            ELM327Protocol.parseDTCs(
+                listOf("7E8 04 43 01 01 33", "7E9 04 43 01 04 20").joinToString(System.lineSeparator())
+            ).map { it.code },
+        )
+        assertEquals(
+            listOf("P0133", "P0420"),
+            ELM327Protocol.parseDTCs("7E8 04 43 01 01 33 7E9 04 43 01 04 20").map { it.code },
+        )
+        // K-line responses contain DTC pairs immediately after the service byte.
+        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs("48 6B 10 43 01 33 00 00 00").map { it.code })
+        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs("7E8 04 47 01 01 33", isPending = true).map { it.code })
+        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs("48 6B 10 47 01 33 00 00 00", isPending = true).map { it.code })
     }
 
     @Test

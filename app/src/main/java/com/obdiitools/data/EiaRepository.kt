@@ -25,13 +25,19 @@ class EiaRepository @Inject constructor() {
                 "&length=1"
             )
             val conn = url.openConnection() as HttpURLConnection
-            conn.connectTimeout = 6000
-            conn.readTimeout    = 6000
-            if (conn.responseCode != 200) return@withContext null
-            val body = conn.inputStream.bufferedReader().readText()
-            val data = JSONObject(body).getJSONObject("response").getJSONArray("data")
-            if (data.length() == 0) return@withContext null
-            data.getJSONObject(0).getString("value").toFloatOrNull()
+            try {
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
+                if (conn.responseCode != 200) return@withContext null
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val data = JSONObject(body).getJSONObject("response").getJSONArray("data")
+                if (data.length() == 0) return@withContext null
+                data.getJSONObject(0).getString("value").toFloatOrNull()
+            } finally {
+                conn.disconnect()
+            }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             null
         }

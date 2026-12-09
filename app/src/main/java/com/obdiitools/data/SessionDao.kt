@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.OnConflictStrategy
 import androidx.room.Update
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -133,6 +134,22 @@ interface SessionDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertImportedDataPoints(points: List<SessionDataPoint>)
+
+    @Transaction
+    suspend fun insertImportedSessionWithPoints(
+        session: SessionEntity,
+        points: List<SessionDataPoint>,
+    ): Long {
+        if (findMatchingImportedSession(session.startTimeMs) != null) return -1L
+        val importedEndTime = (session.endTimeMs
+            ?: points.maxOfOrNull { it.timestampMs }
+            ?: session.startTimeMs).coerceAtLeast(session.startTimeMs)
+        val newId = insertImportedSession(session.copy(id = 0, endTimeMs = importedEndTime))
+        if (newId != -1L && points.isNotEmpty()) {
+            insertImportedDataPoints(points.map { it.copy(id = 0, sessionId = newId) })
+        }
+        return newId
+    }
 
     @Query("SELECT * FROM sessions ORDER BY startTimeMs DESC")
     fun getAllSessions(): Flow<List<SessionEntity>>

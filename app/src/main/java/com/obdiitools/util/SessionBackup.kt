@@ -6,6 +6,9 @@ import com.obdiitools.data.SessionDataPoint
 import com.obdiitools.data.SessionEntity
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -44,6 +47,7 @@ internal fun parseCsvRecords(raw: String): List<List<String>> {
         }
         index++
     }
+    require(!inQuotes) { "CSV contains an unterminated quoted field" }
     if (field.isNotEmpty() || record.isNotEmpty()) {
         record.add(field.toString())
         records.add(record)
@@ -64,6 +68,10 @@ data class ImportedSessionBackup(
 )
 
 object SessionBackup {
+    private const val MAX_BACKUP_BYTES = 128 * 1024 * 1024
+    private const val MAX_README_BYTES = 1024 * 1024
+    private const val MAX_ZIP_ENTRIES = 16
+
     fun writeBackup(
         context: Context,
         destination: Uri,
@@ -175,20 +183,56 @@ object SessionBackup {
     }
 
     fun readImport(context: Context, uri: Uri): ImportedSessionBackup {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        val source = context.contentResolver.openInputStream(uri)
             ?: error("Unable to open the selected file")
-        if (bytes.size >= 2 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) {
+        return BufferedInputStream(source).use { input ->
+            input.mark(2)
+            val firstSignatureByte = input.read()
+            val secondSignatureByte = input.read()
+            input.reset()
+            val isZip = firstSignatureByte == 'P'.code && secondSignatureByte == 'K'.code
+            if (!isZip) {
+                return@use parseLegacyCsv(input.readLimited(MAX_BACKUP_BYTES).toString(Charsets.UTF_8))
+            }
+
             var backupJson: String? = null
-            ZipInputStream(bytes.inputStream()).use { zip ->
+            var totalUncompressedBytes = 0
+            var entryCount = 0
+            ZipInputStream(input).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
-                    if (entry.name == "backup.json") backupJson = zip.readBytes().toString(Charsets.UTF_8)
+                    entryCount++
+                    require(entryCount <= MAX_ZIP_ENTRIES) { "Backup ZIP contains too many entries" }
+                    require(entry.name == "backup.json" || entry.name == "README.txt") {
+                        "Backup ZIP contains an unexpected entry"
+                    }
+                    if (entry.name == "backup.json") {
+                        require(backupJson == null) { "Backup ZIP contains duplicate backup data" }
+                    }
+                    val limit = if (entry.name == "backup.json") MAX_BACKUP_BYTES else MAX_README_BYTES
+                    val entryBytes = zip.readLimited(limit)
+                    totalUncompressedBytes += entryBytes.size
+                    require(totalUncompressedBytes <= MAX_BACKUP_BYTES) { "Backup expands beyond the 128 MB import limit" }
+                    if (entry.name == "backup.json") backupJson = entryBytes.toString(Charsets.UTF_8)
                     zip.closeEntry()
                 }
             }
-            return parseBackup(backupJson ?: error("This ZIP does not contain an OBDII Tools backup"))
+            parseBackup(backupJson ?: error("This ZIP does not contain an OBDII Tools backup"))
         }
-        return parseLegacyCsv(bytes.toString(Charsets.UTF_8))
+    }
+
+    private fun InputStream.readLimited(maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= maxBytes) { "Selected backup exceeds the import size limit" }
+            output.write(buffer, 0, count)
+        }
+        return output.toByteArray()
     }
 
     private fun parseBackup(raw: String): ImportedSessionBackup {

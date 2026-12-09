@@ -289,47 +289,86 @@ object ELM327Protocol {
     fun parseDTCs(rawResponse: String, isPending: Boolean = false): List<DTC> {
         val responsePrefix = if (isPending) "47" else "43"
         val negativePrefix = if (isPending) "7F07" else "7F03"
-        val dataBytes = mutableListOf<Int>()
-        var sawPositiveResponse = false
+        val decoded = linkedMapOf<String, DTC>()
+        val hexDigits = "0123456789ABCDEF"
 
         rawResponse.lineSequence().forEach { rawLine ->
-            val line = rawLine.trim().replace(Regex("(?i)^[0-9A-F]:"), "")
-                .filterNot(Char::isWhitespace).uppercase()
+            val line = rawLine.trim()
+                .replace(Regex("(?i)^[0-9A-F]:"), "")
+                .filterNot(Char::isWhitespace)
+                .uppercase()
             if (line.isEmpty()) return@forEach
-            val responseStart = line.indexOf(responsePrefix)
-            val negativeStart = line.indexOf(negativePrefix)
-            if (negativeStart >= 0 && (responseStart < 0 || negativeStart < responseStart)) return@forEach
 
-            if (responseStart >= 0) {
-                // Mode 03/07 positive response is service + DTC count + DTC bytes.
-                // CAN headers and ELM frame indexes may precede the service byte.
-                val payload = line.substring(responseStart + 2)
-                if (payload.length < 2 || payload.length % 2 != 0 ||
-                    !payload.all { it in "0123456789ABCDEF" }) return@forEach
-                val bytes = payload.chunked(2).mapNotNull { it.toIntOrNull(16) }
-                // Each positive response frame carries its own count byte.
-                dataBytes += bytes.drop(1)
-                sawPositiveResponse = true
-            } else if (sawPositiveResponse && line.length % 2 == 0 &&
-                line.all { it in "0123456789ABCDEF" }) {
-                // ISO-TP continuation line without a repeated service/count header.
-                dataBytes += line.chunked(2).mapNotNull { it.toIntOrNull(16) }
+            val firstPositive = line.indexOf(responsePrefix)
+            val firstNegative = line.indexOf(negativePrefix)
+            if (firstPositive < 0 || (firstNegative >= 0 && firstNegative < firstPositive)) {
+                return@forEach
+            }
+
+            var searchFrom = 0
+            while (searchFrom < line.length) {
+                val responseStart = line.indexOf(responsePrefix, searchFrom)
+                if (responseStart < 0) break
+
+                // CAN with headers enabled: 7E8 06 43 02 01 33 ...
+                // The CAN ID and ISO-TP length precede a DTC-count byte.
+                // K-line replies carry DTC pairs directly after 43/47.
+                val threeDigitHeaderStart = responseStart - 5
+                val eightDigitHeaderStart = responseStart - 10
+                val threeDigitBoundary = threeDigitHeaderStart >= searchFrom && (
+                    threeDigitHeaderStart == searchFrom ||
+                        line.substring(searchFrom, threeDigitHeaderStart).all { it == '0' } ||
+                        (threeDigitHeaderStart > 0 && line[threeDigitHeaderStart - 1] !in hexDigits)
+                    )
+                val eightDigitBoundary = eightDigitHeaderStart >= searchFrom && (
+                    eightDigitHeaderStart == searchFrom ||
+                        line.substring(searchFrom, eightDigitHeaderStart).all { it == '0' } ||
+                        (eightDigitHeaderStart > 0 && line[eightDigitHeaderStart - 1] !in hexDigits)
+                    )
+                val canPrefixLength = when {
+                    responseStart >= 5 && threeDigitBoundary &&
+                        line.substring(threeDigitHeaderStart, responseStart).matches(Regex("^[0-9A-F]{3}[0-9A-F]{2}$")) -> 5
+                    responseStart >= 10 && eightDigitBoundary &&
+                        line.substring(eightDigitHeaderStart, responseStart).matches(Regex("^[0-9A-F]{8}[0-9A-F]{2}$")) -> 10
+                    else -> 0
+                }
+
+                val payloadStart = responseStart + responsePrefix.length
+                if (canPrefixLength == 0) {
+                    var offset = payloadStart
+                    while (offset + 4 <= line.length) {
+                        val byte1 = line.substring(offset, offset + 2).toIntOrNull(16)
+                        val byte2 = line.substring(offset + 2, offset + 4).toIntOrNull(16)
+                        if (byte1 != null && byte2 != null && (byte1 != 0 || byte2 != 0)) {
+                            val code = decodeDTCBytes(byte1, byte2)
+                            if (code.isNotEmpty()) decoded.putIfAbsent(code, DTC(code = code, isPending = isPending))
+                        }
+                        offset += 4
+                    }
+                    break
+                }
+
+                val countEnd = payloadStart + 2
+                if (countEnd > line.length) break
+                val count = line.substring(payloadStart, countEnd).toIntOrNull(16) ?: break
+                val dataStart = countEnd
+                val availableBytes = maxOf(0, (line.length - dataStart) / 2)
+                val bytesToRead = minOf(count * 2, availableBytes)
+                var offset = 0
+                while (offset + 1 < bytesToRead) {
+                    val byte1 = line.substring(dataStart + offset * 2, dataStart + offset * 2 + 2).toIntOrNull(16)
+                    val byte2 = line.substring(dataStart + offset * 2 + 2, dataStart + offset * 2 + 4).toIntOrNull(16)
+                    if (byte1 != null && byte2 != null && (byte1 != 0 || byte2 != 0)) {
+                        val code = decodeDTCBytes(byte1, byte2)
+                        if (code.isNotEmpty()) decoded.putIfAbsent(code, DTC(code = code, isPending = isPending))
+                    }
+                    offset += 2
+                }
+                searchFrom = dataStart + bytesToRead * 2
+                if (searchFrom <= responseStart) break
             }
         }
-
-        if (!sawPositiveResponse) return emptyList()
-        val dtcs = mutableListOf<DTC>()
-        var index = 0
-        while (index + 1 < dataBytes.size) {
-            val byte1 = dataBytes[index]
-            val byte2 = dataBytes[index + 1]
-            if (byte1 != 0 || byte2 != 0) {
-                val code = decodeDTCBytes(byte1, byte2)
-                if (code.isNotEmpty()) dtcs.add(DTC(code = code, isPending = isPending))
-            }
-            index += 2
-        }
-        return dtcs
+        return decoded.values.toList()
     }
 
     private fun decodeDTCBytes(byte1: Int, byte2: Int): String {

@@ -106,8 +106,12 @@ class ELM327BleConnection(
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            if (this@ELM327BleConnection.gatt != null && this@ELM327BleConnection.gatt !== gatt) {
-                AppLogger.w(TAG, "Ignoring stale GATT callback status=$status newState=$newState")
+            // connectGatt() may deliver the first callback before its returned
+            // BluetoothGatt has been assigned to this field. Accept that initial
+            // callback, but reject callbacks from a superseded GATT instance.
+            if (this@ELM327BleConnection.gatt != null &&
+                this@ELM327BleConnection.gatt !== gatt) {
+                AppLogger.w(TAG, "Ignoring stale GATT connection callback status=$status newState=$newState")
                 return
             }
             lastGattStatus = status
@@ -132,6 +136,10 @@ class ELM327BleConnection(
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (this@ELM327BleConnection.gatt !== gatt || !connected) {
+                AppLogger.w(TAG, "Ignoring stale GATT services callback status=$status")
+                return
+            }
             AppLogger.d(TAG, "onServicesDiscovered status=$status services=${gatt.services.map { it.uuid }}")
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 initializationFailed = true
@@ -207,6 +215,11 @@ class ELM327BleConnection(
             descriptor: BluetoothGattDescriptor,
             status: Int,
         ) {
+            if (this@ELM327BleConnection.gatt !== gatt || descriptor.uuid != CCCD_UUID ||
+                descriptor.characteristic.uuid != rxChar?.uuid) {
+                AppLogger.w(TAG, "Ignoring stale/unrelated GATT descriptor callback")
+                return
+            }
             AppLogger.d(TAG, "onDescriptorWrite status=$status descriptor=${descriptor.uuid}")
             if (status != BluetoothGatt.GATT_SUCCESS) initializationFailed = true
             notifyReady.release()
@@ -217,12 +230,17 @@ class ELM327BleConnection(
             characteristic: BluetoothGattCharacteristic,
             status: Int,
         ) {
+            if (this@ELM327BleConnection.gatt !== gatt || characteristic.uuid != txChar?.uuid) {
+                AppLogger.w(TAG, "Ignoring stale/unrelated GATT write callback")
+                return
+            }
             lastWriteStatus = status
             writeAck.release()
         }
 
         override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
-            if (characteristic.uuid != rxChar?.uuid) return
+            if (this@ELM327BleConnection.gatt !== gatt || !connected ||
+                characteristic.uuid != rxChar?.uuid) return
             @Suppress("DEPRECATION")
             val bytes = characteristic.value
             AppLogger.v(TAG, "onCharacteristicChanged (deprecated) ${bytes?.size ?: 0} bytes")
@@ -237,7 +255,8 @@ class ELM327BleConnection(
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray,
         ) {
-            if (characteristic.uuid != rxChar?.uuid) return
+            if (this@ELM327BleConnection.gatt !== gatt || !connected ||
+                characteristic.uuid != rxChar?.uuid) return
             AppLogger.v(TAG, "onCharacteristicChanged ${value.size} bytes: ${value.take(20).map { it.toInt().toChar() }.joinToString("")}")
             monitorNotificationCount.incrementAndGet()
             if (rxChannel.trySend(value.copyOf()).isFailure) monitorDroppedNotificationCount.incrementAndGet()

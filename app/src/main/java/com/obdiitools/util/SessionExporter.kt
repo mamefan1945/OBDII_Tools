@@ -17,12 +17,17 @@ data class SessionShareOptions(
     val includeCvtTelemetry: Boolean = true,
     val includeGps: Boolean = true,
     val includeMazdaTcmTelemetry: Boolean = true,
+    val includeDiagnostics: Boolean = true,
+    val includeMotionTelemetry: Boolean = true,
 )
 
 object SessionExporter {
 
-    private val filenameFmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
-    private val timestampFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+    private fun formatFilename(timestampMs: Long): String =
+        SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(timestampMs))
+
+    private fun formatTimestamp(timestampMs: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestampMs))
 
     fun buildShareIntent(
         context: Context,
@@ -31,14 +36,14 @@ object SessionExporter {
         options: SessionShareOptions = SessionShareOptions(),
     ): Intent {
         val csv = buildCsv(session, points, options)
-        val filename = "session_${filenameFmt.format(Date(session.startTimeMs))}.csv"
+        val filename = "session_${formatFilename(session.startTimeMs)}_${session.id}.csv"
         val dir = File(context.cacheDir, "exports").also { it.mkdirs() }
         val file = File(dir, filename).also { it.writeText(csv) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         return Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "OBD Session – ${timestampFmt.format(Date(session.startTimeMs))}")
+            putExtra(Intent.EXTRA_SUBJECT, "OBD Session – ${formatTimestamp(session.startTimeMs)}")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
@@ -49,7 +54,7 @@ object SessionExporter {
         options: SessionShareOptions,
     ): String {
         val slips = if (options.includeCvtTelemetry) {
-            points.mapNotNull { point -> point.cvtSlipRpm?.let { point.timestampMs to it } }.sortedBy { it.first }
+            points.mapNotNull { point -> point.cvtSlipRpm?.let { (point.cvtTimestampMs ?: point.timestampMs) to it } }.sortedBy { it.first }
         } else emptyList()
         val endpointSamples = slips.filter { isSlipEndpoint(it.second) }
         val endpointPercent = if (slips.isEmpty()) 0.0 else endpointSamples.size * 100.0 / slips.size
@@ -78,8 +83,8 @@ object SessionExporter {
             sb.appendLine("# Adapter Model,${csvSafeCell(session.adapterModel)}")
             sb.appendLine("# Adapter Model Confidence,${csvSafeCell(session.adapterModelConfidence)}")
         }
-        sb.appendLine("# Start,${timestampFmt.format(Date(session.startTimeMs))}")
-        session.endTimeMs?.let { sb.appendLine("# End,${timestampFmt.format(Date(it))}") }
+        sb.appendLine("# Start,${formatTimestamp(session.startTimeMs)}")
+        session.endTimeMs?.let { sb.appendLine("# End,${formatTimestamp(it)}") }
         if (options.includeTripStatistics) {
             session.endTimeMs?.let {
                 val durMin = (it - session.startTimeMs) / 60_000
@@ -143,7 +148,7 @@ object SessionExporter {
             "mazda_wheel_speed_count", "mazda_wheel_speed_mean_kph",
             "mazda_wheel_speed_spread_kph",
         )
-        columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
+        if (options.includeDiagnostics) columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
         if (options.includeGps) {
             columns += listOf(
                 "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph", "gps_timestamp_ms",
@@ -154,8 +159,9 @@ object SessionExporter {
             )
             columns += listOf("gps_speed_accuracy_mps", "gps_bearing_deg", "gps_bearing_accuracy_deg")
         }
-        columns += listOf(
-            "cvt_timestamp_ms", "accelerometer_timestamp_ms", "linear_accel_x_mps2",
+        if (options.includeCvtTelemetry) columns += "cvt_timestamp_ms"
+        if (options.includeMotionTelemetry) columns += listOf(
+            "accelerometer_timestamp_ms", "linear_accel_x_mps2",
             "linear_accel_y_mps2", "linear_accel_z_mps2", "gyroscope_timestamp_ms",
             "gyro_x_rad_s", "gyro_y_rad_s", "gyro_z_rad_s",
         )
@@ -220,7 +226,7 @@ object SessionExporter {
                     wheelSpread?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 )
             }
-            row += listOf(
+            if (options.includeDiagnostics) row += listOf(
                 pt.diagnosticEventType?.let(::csvSafeCell).orEmpty(),
                 pt.diagnosticEventDetail?.let(::csvSafeCell).orEmpty(),
             )
@@ -248,8 +254,8 @@ object SessionExporter {
                     pt.gpsBearingAccuracyDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 )
             }
-            row += listOf(
-                pt.cvtTimestampMs?.toString().orEmpty(),
+            if (options.includeCvtTelemetry) row += pt.cvtTimestampMs?.toString().orEmpty()
+            if (options.includeMotionTelemetry) row += listOf(
                 pt.accelerometerTimestampMs?.toString().orEmpty(),
                 pt.linearAccelerationX?.let { "%.4f".format(Locale.US, it) }.orEmpty(),
                 pt.linearAccelerationY?.let { "%.4f".format(Locale.US, it) }.orEmpty(),

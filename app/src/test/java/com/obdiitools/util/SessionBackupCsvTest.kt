@@ -19,4 +19,9 @@ class SessionBackupCsvTest {
             parseCsvRecords("a,b\r\n1,\"line one\nline two\"\r\n2,end")
         )
     }
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsUnterminatedQuotedCell() {
+        parseCsvRecords("a,b\n1,\"truncated")
+    }
+
 }

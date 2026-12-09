@@ -82,6 +82,8 @@ fun LogcatScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {}
         }
     }

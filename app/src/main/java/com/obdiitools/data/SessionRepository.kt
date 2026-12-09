@@ -4,9 +4,11 @@ import com.obdiitools.bluetooth.AdapterFingerprintClassifier
 import com.obdiitools.obd.OBDData
 import com.obdiitools.obd.CVTData
 import com.obdiitools.util.UnitConverter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
@@ -51,11 +54,14 @@ class SessionRepository @Inject constructor(
     private var lastCvtPointMs: Long = 0L
     private var lastDedicatedSpeedSampleMs: Long = 0L
 
+    private suspend fun closeSessionAtLastSample(sessionId: Long) {
+        val session = dao.getSessionById(sessionId) ?: return
+        val lastSampleMs = dao.getLastDataPointTimestamp(sessionId) ?: session.startTimeMs
+        dao.updateSession(session.copy(endTimeMs = lastSampleMs.coerceAtLeast(session.startTimeMs)))
+    }
+
     private suspend fun closeOpenSessionsAtLastSample() {
-        dao.getOpenSessions().forEach { orphan ->
-            val lastSampleMs = dao.getLastDataPointTimestamp(orphan.id) ?: orphan.startTimeMs
-            dao.updateSession(orphan.copy(endTimeMs = lastSampleMs.coerceAtLeast(orphan.startTimeMs)))
-        }
+        dao.getOpenSessions().forEach { orphan -> closeSessionAtLastSample(orphan.id) }
     }
 
     private companion object {
@@ -65,6 +71,7 @@ class SessionRepository @Inject constructor(
         const val MAX_TRIP_GPS_ACCURACY_METERS = 50f
         const val MAX_TRIP_GPS_GAP_MS = 5_000L
         const val MAX_TRIP_GPS_SEGMENT_METERS = 50.0
+        const val MAX_TRIP_GPS_SPEED_MPS = 80.0
         const val EARTH_RADIUS_METERS = 6_371_000.0
     }
 
@@ -113,18 +120,35 @@ class SessionRepository @Inject constructor(
         currentSessionId = id
         // Deep Scan can run before the user starts recording a trip. Retain its
         // bounded diagnostic evidence and attach it to the next session export.
-        mutex.withLock {
-            pendingDiagnosticEvents.forEach { event ->
-                dao.insertDataPoint(
-                    SessionDataPoint(
-                        sessionId = id,
-                        timestampMs = event.timestampMs,
-                        diagnosticEventType = event.eventType.take(64),
-                        diagnosticEventDetail = event.detail?.take(512),
+        try {
+            mutex.withLock {
+                // Remove each queued event only after its insert succeeds, so a
+                // partial database failure cannot duplicate already-written rows.
+                while (pendingDiagnosticEvents.isNotEmpty()) {
+                    val event = pendingDiagnosticEvents.first()
+                    dao.insertDataPoint(
+                        SessionDataPoint(
+                            sessionId = id,
+                            timestampMs = event.timestampMs,
+                            diagnosticEventType = event.eventType.take(64),
+                            diagnosticEventDetail = event.detail?.take(512),
+                        )
                     )
-                )
+                    pendingDiagnosticEvents.removeAt(0)
+                }
             }
-            pendingDiagnosticEvents.clear()
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) {
+                mutex.withLock { if (currentSessionId == id) currentSessionId = null }
+                try { closeSessionAtLastSample(id) } catch (_: Exception) { }
+            }
+            throw cancelled
+        } catch (error: Exception) {
+            withContext(NonCancellable) {
+                mutex.withLock { if (currentSessionId == id) currentSessionId = null }
+                try { closeSessionAtLastSample(id) } catch (_: Exception) { }
+            }
+            throw error
         }
         sessionMaxRpm = null
         sessionMaxSpeed = null
@@ -202,8 +226,10 @@ class SessionRepository @Inject constructor(
         speedKph: Int,
         capturedAtMs: Long = System.currentTimeMillis(),
         source: String? = null,
+        expectedSessionId: Long? = null,
     ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
+        if (expectedSessionId != null && sessionId != expectedSessionId) return@withLock
         if (speedKph < 0 || capturedAtMs - lastDedicatedSpeedSampleMs < 650L) return@withLock
         lastDedicatedSpeedSampleMs = capturedAtMs
         dao.insertDataPoint(
@@ -221,8 +247,10 @@ class SessionRepository @Inject constructor(
     suspend fun recordDataPoint(
         data: OBDData,
         selectedVehicleSpeed: com.obdiitools.obd.VehicleSpeedReading? = null,
+        expectedSessionId: Long? = null,
     ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
+        if (expectedSessionId != null && sessionId != expectedSessionId) return@withLock
         val now = System.currentTimeMillis()
         val effectiveSpeedKph = selectedVehicleSpeed?.speedKph ?: data.speedKph
 
@@ -292,9 +320,14 @@ class SessionRepository @Inject constructor(
         }
     }
 
-    suspend fun recordDiagnosticEvent(eventType: String, detail: String? = null) = mutex.withLock {
+    suspend fun recordDiagnosticEvent(
+        eventType: String,
+        detail: String? = null,
+        expectedSessionId: Long? = null,
+    ) = mutex.withLock {
         val now = System.currentTimeMillis()
         val sessionId = currentSessionId
+        if (expectedSessionId != null && sessionId != expectedSessionId) return@withLock
         if (sessionId == null) {
             // Keep a bounded queue so a pre-drive Deep Scan is not lost merely
             // because session recording has not started yet.
@@ -319,6 +352,7 @@ class SessionRepository @Inject constructor(
         eventType: String,
         detailPrefix: String,
         rawPayload: String,
+        expectedSessionId: Long? = null,
     ) {
         val payload = rawPayload.ifBlank { "(empty response)" }
         val chunks = payload.chunked(DIAGNOSTIC_PAYLOAD_CHUNK_SIZE)
@@ -326,6 +360,7 @@ class SessionRepository @Inject constructor(
             recordDiagnosticEvent(
                 eventType,
                 detailPrefix + "; part=" + (index + 1) + "/" + chunks.size + "; raw=" + chunk,
+                expectedSessionId = expectedSessionId,
             )
         }
     }
@@ -341,8 +376,10 @@ class SessionRepository @Inject constructor(
         frontRightWheelSpeedKph: Int? = null,
         rearLeftWheelSpeedKph: Int? = null,
         rearRightWheelSpeedKph: Int? = null,
+        expectedSessionId: Long? = null,
     ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
+        if (expectedSessionId != null && sessionId != expectedSessionId) return@withLock
         if (gear == null && transmissionTemperatureC == null &&
             frontLeftWheelSpeedKph == null && frontRightWheelSpeedKph == null &&
             rearLeftWheelSpeedKph == null && rearRightWheelSpeedKph == null) return@withLock
@@ -372,8 +409,10 @@ class SessionRepository @Inject constructor(
     suspend fun recordCvtData(
         data: CVTData,
         capturedAtMs: Long = System.currentTimeMillis(),
+        expectedSessionId: Long? = null,
     ) = mutex.withLock {
         val sessionId = currentSessionId ?: return@withLock
+        if (expectedSessionId != null && sessionId != expectedSessionId) return@withLock
         val now = capturedAtMs
         if (now - lastCvtPointMs < 1000L) return@withLock
         val values = listOf(
@@ -489,23 +528,19 @@ class SessionRepository @Inject constructor(
     suspend fun getDataPoints(sessionId: Long): List<SessionDataPoint> =
         dao.getDataPointsForSession(sessionId)
 
-    suspend fun importSessions(sessions: List<SessionEntity>, pointsByOldId: Map<Long, List<SessionDataPoint>>): Pair<Int, Int> {
+    suspend fun importSessions(
+        sessions: List<SessionEntity>,
+        pointsByOldId: Map<Long, List<SessionDataPoint>>,
+    ): Pair<Int, Int> = lifecycleMutex.withLock {
         var imported = 0
         var skipped = 0
         sessions.forEach { oldSession ->
-            // Match on the trip start timestamp, not the backup's database ID or optional vehicle fields.
-            if (dao.findMatchingImportedSession(oldSession.startTimeMs) != null) {
-                skipped++
-                return@forEach
-            }
-            val newId = dao.insertImportedSession(oldSession.copy(id = 0))
-            if (newId != -1L) {
-                imported++
-                val points = pointsByOldId[oldSession.id].orEmpty().map { it.copy(id = 0, sessionId = newId) }
-                if (points.isNotEmpty()) dao.insertImportedDataPoints(points)
-            }
+            // The DAO transaction inserts the parent and all child points atomically.
+            val points = pointsByOldId[oldSession.id].orEmpty()
+            val newId = dao.insertImportedSessionWithPoints(oldSession, points)
+            if (newId == -1L) skipped++ else imported++
         }
-        return imported to skipped
+        imported to skipped
     }
 
     suspend fun getGpsPoints(sessionId: Long): List<SessionDataPoint> =
@@ -517,7 +552,7 @@ class SessionRepository @Inject constructor(
         val fixes = points.asSequence()
             .filter { it.latitude != null && it.longitude != null }
             .filter { (it.accuracy ?: Float.MAX_VALUE) <= MAX_TRIP_GPS_ACCURACY_METERS }
-            .sortedBy { it.timestampMs }
+            .sortedBy { it.gpsTimestampMs ?: it.timestampMs }
             .toList()
         if (fixes.size < 2) return null
 
@@ -525,7 +560,11 @@ class SessionRepository @Inject constructor(
         for (index in 1 until fixes.size) {
             val previous = fixes[index - 1]
             val current = fixes[index]
-            val elapsedMs = current.timestampMs - previous.timestampMs
+            // A GPS fix can be merged into an OBD row whose timestamp differs
+            // by up to the matching window. Use the GPS acquisition time.
+            val previousGpsTime = previous.gpsTimestampMs ?: previous.timestampMs
+            val currentGpsTime = current.gpsTimestampMs ?: current.timestampMs
+            val elapsedMs = currentGpsTime - previousGpsTime
             if (elapsedMs <= 0L || elapsedMs > MAX_TRIP_GPS_GAP_MS) continue
 
             val lat1 = Math.toRadians(previous.latitude!!)
@@ -539,7 +578,11 @@ class SessionRepository @Inject constructor(
                 kotlin.math.asin(kotlin.math.sqrt(a.coerceIn(0.0, 1.0)))
 
             // A single bad fix must not inflate the trip distance.
-            if (segmentMeters <= MAX_TRIP_GPS_SEGMENT_METERS) distanceMeters += segmentMeters
+            val maximumPlausibleSegmentMeters = maxOf(
+                MAX_TRIP_GPS_SEGMENT_METERS,
+                (elapsedMs / 1000.0) * MAX_TRIP_GPS_SPEED_MPS,
+            )
+            if (segmentMeters <= maximumPlausibleSegmentMeters) distanceMeters += segmentMeters
         }
         return (distanceMeters / 1000.0).toFloat().takeIf { it > 0f }
     }
