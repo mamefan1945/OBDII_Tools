@@ -60,10 +60,23 @@ object SessionExporter {
         if (options.includeVehicleDetails) {
             sb.appendLine("# Device,${csvSafeCell(session.deviceName)}")
             session.vin?.takeIf { it.isNotBlank() }?.let { sb.appendLine("# VIN,${csvSafeCell(it)}") }
+            if (session.make.isNotBlank()) sb.appendLine("# Make,${csvSafeCell(session.make)}")
+            if (session.model.isNotBlank()) sb.appendLine("# Model,${csvSafeCell(session.model)}")
             if (session.make.isNotBlank() || session.model.isNotBlank()) {
                 val vehicle = listOf(session.make, session.model).filter { it.isNotBlank() }.joinToString(" ")
                 sb.appendLine("# Vehicle,${csvSafeCell(vehicle)}")
             }
+            sb.appendLine("# Adapter Transport,${csvSafeCell(session.transport)}")
+            sb.appendLine("# Adapter Address,${csvSafeCell(session.deviceAddress)}")
+            sb.appendLine("# Adapter ATI,${csvSafeCell(session.adapterAti)}")
+            sb.appendLine("# Adapter Description,${csvSafeCell(session.adapterDescription)}")
+            sb.appendLine("# Adapter Manufacturer,${csvSafeCell(session.adapterManufacturer)}")
+            sb.appendLine("# Adapter Manufacturer Data,${csvSafeCell(session.adapterManufacturerData)}")
+            sb.appendLine("# Adapter Identification Evidence,${csvSafeCell(session.adapterIdentificationEvidence)}")
+            sb.appendLine("# Adapter Service UUIDs,${csvSafeCell(session.adapterServiceUUIDs)}")
+            session.adapterRssi?.let { sb.appendLine("# Adapter RSSI,$it") }
+            sb.appendLine("# Adapter Model,${csvSafeCell(session.adapterModel)}")
+            sb.appendLine("# Adapter Model Confidence,${csvSafeCell(session.adapterModelConfidence)}")
         }
         sb.appendLine("# Start,${timestampFmt.format(Date(session.startTimeMs))}")
         session.endTimeMs?.let { sb.appendLine("# End,${timestampFmt.format(Date(it))}") }
@@ -73,6 +86,7 @@ object SessionExporter {
                 sb.appendLine("# Duration,${durMin} min")
             }
             session.distanceKm?.let { sb.appendLine("# Distance,${"%.2f".format(Locale.US, it)} km") }
+            session.totalFuelLitres?.let { sb.appendLine("# Total Fuel,${"%.3f".format(Locale.US, it)} L") }
             session.maxRpm?.let { sb.appendLine("# Max RPM,$it") }
             session.maxSpeedKph?.let { sb.appendLine("# Max Speed,$it kph") }
             session.maxCoolantTempC?.let { sb.appendLine("# Max Coolant,$it C") }

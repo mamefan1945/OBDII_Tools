@@ -32,9 +32,16 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
                 sendRaw(cmd)
                 // Consume each command through its own prompt; never let delayed setup
                 // output bleed into the next command or the first live PID request.
-                readResponseLines(if (cmd == "ATZ") 4000L else 1500L)
+                val response = readResponseLines(if (cmd == "ATZ") 4000L else 1500L)
+                if (response.any { line ->
+                        val normalized = line.trim().uppercase()
+                        normalized == "?" || normalized.contains("ERROR") ||
+                            normalized.contains("UNABLE TO CONNECT")
+                    }) return@withContext false
             }
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             false
         }
@@ -47,6 +54,8 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
             readResponseLines(2500)
             responseDesynchronized = false
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             false
         }
@@ -132,6 +141,8 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (e: java.io.IOException) {
+            throw e
         } catch (e: Exception) {
             ""
         } finally {

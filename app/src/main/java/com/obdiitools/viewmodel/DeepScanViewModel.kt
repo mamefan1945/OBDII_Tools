@@ -714,7 +714,7 @@ class DeepScanViewModel @Inject constructor(
                                 candidate.did.uppercase() in setOf("1E12","1E1C"),
                                 if(candidate.did.uppercase() in setOf("1E12","1E1C")) "Positive response; decoder available" else "Positive response; raw only",
                                 raw,capturedAt
-                            )))
+                            )), _scanState.value.vehicleVin)
                         }
                         saveMazdaDidResults(results, _scanState.value.vehicleVin)
                         _scanState.value = _scanState.value.copy(
@@ -800,7 +800,7 @@ class DeepScanViewModel @Inject constructor(
                                 "0x760:22:${candidate.did}", candidate.description, "760",
                                 "Manufacturer-specific UDS DID", false,
                                 "Positive response; raw only; scaling not verified", raw, capturedAt
-                            )))
+                            )), _scanState.value.vehicleVin)
                         }
                         _scanState.value = _scanState.value.copy(
                             mazdaDscDidProgress = (index + 1) to candidates.size,

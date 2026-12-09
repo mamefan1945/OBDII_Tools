@@ -310,8 +310,29 @@ class OBDRepository @Inject constructor(
     suspend fun queryRaw(command: String): String =
         try { connection?.query(command) ?: "" } catch (_: java.io.IOException) { "" }
 
-    suspend fun queryRawLines(command: String, timeoutMs: Long = 1000): List<String> =
-        try { connection?.queryLines(command, timeoutMs) ?: emptyList() } catch (_: java.io.IOException) { emptyList() }
+    suspend fun queryRawLines(
+        command: String,
+        timeoutMs: Long = 1000,
+        allowLongMessages: Boolean = false,
+    ): List<String> {
+        val conn = connection ?: return emptyList()
+        return try {
+            if (!allowLongMessages) {
+                conn.queryLines(command, timeoutMs)
+            } else {
+                conn.withTransaction {
+                    try {
+                        query("ATAL", 300)
+                        queryLines(command, timeoutMs)
+                    } finally {
+                        withContext(NonCancellable) { runCatching { query("ATNL", 300) } }
+                    }
+                }
+            }
+        } catch (_: java.io.IOException) {
+            emptyList()
+        }
+    }
 
     /**
      * Recover the adapter's functional OBD configuration after a failed VIN read.
@@ -472,13 +493,14 @@ class OBDRepository @Inject constructor(
         return conn.withTransaction {
             val tx = this
             try {
+                tx.query("ATAL", 300)
                 if (header != null) tx.query("ATSH $header", 400)
                 val lines = tx.queryLines(command, 3000)
                 // Keep the complete response. UdsResponse.parse handles ELM
                 // frame-index prefixes and validates the assembled DID payload.
                 lines.joinToString("\n")
             } finally {
-                if (header != null) withContext(NonCancellable) { runCatching { tx.restoreFunctionalObdAdapterState() } }
+                withContext(NonCancellable) { runCatching { tx.restoreFunctionalObdAdapterState() } }
             }
         }
     }
@@ -702,6 +724,8 @@ class OBDRepository @Inject constructor(
         // receive filter or physical header can make every subsequent functional
         // request look like an ECU NODATA response while BLE remains healthy.
         val commands = listOf(
+            "ATE0" to 300L,
+            "ATL0" to 300L,
             "ATCRA" to 300L,
             "ATFCSM0" to 300L,
             "ATNL" to 300L,
@@ -710,6 +734,7 @@ class OBDRepository @Inject constructor(
             "ATCAF1" to 300L,
             "ATH0" to 300L,
             "ATS0" to 300L,
+            "ATST32" to 300L,
         )
         val failures = mutableListOf<String>()
         for ((command, timeoutMs) in commands) {
@@ -847,7 +872,8 @@ class OBDRepository @Inject constructor(
                 // before selecting the CVT7 controller and its response ID.
                 query("ATCRA", 300)
                 query("ATFCSM0", 300)
-                query("ATNL", 300)
+                // ATAL is required for the 83-byte multi-frame CVT7 2101 response.
+                // Do not follow it with ATNL: that immediately disables long messages.
                 query("ATST32", 300)
                 query("ATSW00", 300)
                 query("ATSP6", 600)
@@ -942,6 +968,7 @@ class OBDRepository @Inject constructor(
                 query("ATE0", 300)
                 query("ATH0", 300)
                 query("ATS0", 300)
+                query("ATAL", 300)
                 query("ATCAF1", 300)
                 query("ATSP6", 600)
                 query("ATSH ${ecuAddress.uppercase()}", 400)
@@ -1004,7 +1031,7 @@ class OBDRepository @Inject constructor(
                 val tx = this
                 val supported = mutableSetOf<String>()
                 try {
-                    tx.query("ATSH $ecuAddress", 400)
+                    tx.query("ATSH ${ecuAddress.uppercase()}", 400)
                     delay(150)
                     for (group in listOf("00", "20", "40", "60", "80", "A0", "C0", "E0")) {
                         val parsed = ELM327Protocol.parseSupportedPidGroup(
@@ -1250,7 +1277,6 @@ class OBDRepository @Inject constructor(
     fun disconnect() {
         stopNissanCvt7SessionPolling()
         mazdaCx5PollingEnabled = false
-        scope.launch { sessionRepository.recordDiagnosticEvent("OBD_DISCONNECTED", "Adapter disconnected") }
         pollingJob?.cancel()
         pollingJob = null
         pollCycleCount = 0
@@ -1279,8 +1305,14 @@ class OBDRepository @Inject constructor(
         _customPidValues.value = emptyMap()
         val endingSessionId = activeSessionId
         activeSessionId = null
+        // Keep the disconnect event and session finalization in one coroutine.
+        // Otherwise the event can race endSession(), land in the pending queue,
+        // and be attached to the next vehicle's session instead.
         if (endingSessionId != null) {
-            scope.launch { _lastTripSummary.value = sessionRepository.endSession(endingSessionId) }
+            scope.launch {
+                sessionRepository.recordDiagnosticEvent("OBD_DISCONNECTED", "Adapter disconnected")
+                _lastTripSummary.value = sessionRepository.endSession(endingSessionId)
+            }
         }
     }
 
@@ -1703,6 +1735,8 @@ class OBDRepository @Inject constructor(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 lastMazdaGearFailureAtMs = now
                 recordMazdaDiagnosticEventThrottled(
@@ -1740,6 +1774,8 @@ class OBDRepository @Inject constructor(
                         detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1796,6 +1832,8 @@ class OBDRepository @Inject constructor(
                             detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                         )
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -2268,9 +2306,9 @@ class OBDRepository @Inject constructor(
             for (pid in pids) {
                 val raw = conn.queryFreezeFrame(pid)
                 if (raw.isNotBlank()) {
-                    // Freeze frame response uses mode 02 (42 prefix); only replace the first two
-                    // chars so data bytes that happen to contain 0x42 are not corrupted.
-                    val converted = if (raw.length >= 2) "41" + raw.substring(2) else raw
+                    // Mode 02 includes a frame-number byte after the PID.
+                    // Remove it before passing the payload to the Mode 01 decoder.
+                    val converted = ELM327Protocol.normalizeFreezeFrameResponse(pid, raw) ?: continue
                     values[pid] = ELM327Protocol.parseResponse(pid, converted)
                 }
             }
@@ -2314,7 +2352,20 @@ class OBDRepository @Inject constructor(
             return UdsResponse.parse(ecuAddress, did, "ERROR")
         }
         val conn = connection ?: return UdsResponse.parse(ecuAddress, did, "")
-        val raw = conn.queryUds(ecuAddress, did)
+        val raw = if (did.equals("F190", ignoreCase = true)) {
+            // VIN DID F190 is a multi-frame 17-byte response. Enable long messages
+            // only for this read and restore normal length before releasing the port.
+            conn.withTransaction {
+                try {
+                    query("ATAL", 300)
+                    queryUds(ecuAddress, did)
+                } finally {
+                    withContext(NonCancellable) { runCatching { query("ATNL", 300) } }
+                }
+            }
+        } else {
+            conn.queryUds(ecuAddress, did)
+        }
         return UdsResponse.parse(ecuAddress, did, raw)
     }
 
@@ -2359,6 +2410,8 @@ class OBDRepository @Inject constructor(
                 _freezeFrames.value = emptyList()
                 true
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

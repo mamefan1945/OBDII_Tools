@@ -90,6 +90,14 @@ class ELM327BleConnection(
             "ATS0",   // Spaces off
             "ATH0",   // Headers off
             "ATAT2",  // Adaptive timing mode 2 — more lenient for BLE latency
+            // BLE deliberately skips ATZ, so explicitly clear every state that
+            // a previous interrupted diagnostic operation could have left behind.
+            "ATCRA",  // Clear receive-address filter
+            "ATFCSM0",// Disable manual flow control
+            "ATNL",   // Normal-length OBD messages
+            "ATSH 7DF",// Functional OBD request header
+            "ATCAF1", // Automatic CAN formatting
+            "ATST32", // Known response timeout
             "ATSP0",  // Auto select OBD protocol
         )
     }

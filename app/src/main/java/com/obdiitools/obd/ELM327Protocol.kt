@@ -9,6 +9,12 @@ object ELM327Protocol {
         "ATS0",     // Spaces off
         "ATH0",     // Headers off
         "ATAT1",    // Adaptive timing mode 1
+        "ATCRA",    // Clear receive-address filter left by prior diagnostics
+        "ATFCSM0",  // Disable manual flow control
+        "ATNL",     // Restore normal-length messages for standard OBD polling
+        "ATSH 7DF", // Functional OBD request header
+        "ATCAF1",   // Automatic CAN formatting
+        "ATST32",   // Known response timeout
         "ATSP0",    // Auto select protocol
     )
 
@@ -148,7 +154,7 @@ object ELM327Protocol {
         return result
     }
 
-    private fun responsePayloadBytes(pid: String): Int = when (pid) {
+    private fun responsePayloadBytes(pid: String): Int = when (normalizedPid) {
         PID.RPM, PID.MAF, PID.O2_B1S1, PID.O2_B1S2, PID.O2_B2S1, PID.O2_B2S2 -> 2
         else -> 1
     }
@@ -169,6 +175,23 @@ object ELM327Protocol {
             val start = compact.indexOf(prefix)
             if (start >= 0) compact.substring(start) else null
         }
+    }
+
+    /**
+     * Convert a Mode 02 freeze-frame response (42, PID, frame number, data)
+     * into the equivalent Mode 01-shaped payload for the shared PID decoder.
+     * The frame-number byte must be removed; it is not sensor data.
+     */
+    fun normalizeFreezeFrameResponse(pid: String, rawResponse: String): String? {
+        val normalizedPid = pid.uppercase()
+        if (!normalizedPid.matches(Regex("^01[0-9A-F]{2}$"))) return null
+        val compact = rawResponse.filterNot(Char::isWhitespace).uppercase()
+        val prefix = "42" + normalizedPid.takeLast(2)
+        val start = compact.indexOf(prefix)
+        if (start < 0) return null
+        val response = compact.substring(start)
+        if (response.length < 8 || response.length % 2 != 0) return null
+        return "41" + normalizedPid.takeLast(2) + response.substring(6)
     }
 
     fun parseResponse(pid: String, rawResponse: String): Any? {
@@ -255,8 +278,8 @@ object ELM327Protocol {
                     val vStr = cleaned.replace("V", "").trim()
                     vStr.toFloatOrNull()
                 }
-                else -> AllPidDefinitions.ALL.firstOrNull { it.command == pid.uppercase() }
-                    ?.parse(cleaned)
+                else -> AllPidDefinitions.ALL.firstOrNull { it.command == normalizedPid }
+                    ?.parse(mode01Response)
             }
         } catch (e: Exception) {
             null

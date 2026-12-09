@@ -70,7 +70,7 @@ class VinRepository @Inject constructor(
     private suspend fun fetchMode09Vin(): String? {
         // Mode 09 VIN is a multi-frame ISO-TP exchange; allow 5 s for the ELM327 to
         // finish protocol detection, reassemble the frames, and return the full response.
-        val lines = obdRepository.queryRawLines("0902", timeoutMs = 5000)
+        val lines = obdRepository.queryRawLines("0902", timeoutMs = 5000, allowLongMessages = true)
         val result = parseMode09Lines(lines)
         return extractVinFromHexStream(result.allHex)
     }
@@ -125,7 +125,7 @@ class VinRepository @Inject constructor(
         try {
             delay(150)
             // ── Mode 09 PID 02 ───────────────────────────────────────────────
-            val rawLines = obdRepository.queryRawLines("0902", timeoutMs = 5000)
+            val rawLines = obdRepository.queryRawLines("0902", timeoutMs = 5000, allowLongMessages = true)
             val mode09Result = parseMode09Lines(rawLines)
             diag = diag.copy(
                 mode09RawLines    = rawLines,

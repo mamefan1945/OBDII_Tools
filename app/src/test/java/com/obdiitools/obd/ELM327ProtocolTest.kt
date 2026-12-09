@@ -63,6 +63,13 @@ class ELM327ProtocolTest {
     }
 
     @Test
+    fun adapterInitializationRestoresFunctionalObdStateWithoutRequiringAtzForBle() {
+        assertEquals(true, ELM327Protocol.INIT_COMMANDS.containsAll(
+            listOf("ATCRA", "ATFCSM0", "ATNL", "ATSH 7DF", "ATCAF1", "ATSP0")
+        ))
+    }
+
+    @Test
     fun supportedPidBitmapDoesNotTreatContinuationBitAsPid() {
         val first = ELM327Protocol.parseSupportedPidGroup("01", "00", listOf("7E8 06 41 00 80 00 00 01"))
         assertEquals(setOf("0101"), first?.pids)
@@ -125,6 +132,24 @@ class ELM327ProtocolTest {
         assertEquals(1726, values["010C"])
         assertEquals(50, values["010D"])
         assertEquals(46.6f, values["0110"] as Float, 0.001f)
+    }
+
+    @Test
+    fun genericPidDecoderStripsCanHeaderAndNormalizesPidCase() {
+        assertEquals(100f, ELM327Protocol.parseResponse("011F", "7E8 04 41 1F 00 64") as Float, 0.001f)
+        assertEquals(100f, ELM327Protocol.parseResponse("011f", "411F0064") as Float, 0.001f)
+    }
+
+    @Test
+    fun freezeFrameNormalizerRemovesFrameNumberBeforePidDecoding() {
+        val coolant = ELM327Protocol.normalizeFreezeFrameResponse("0105", "4205005A")
+        assertEquals("41055A", coolant)
+        assertEquals(50, ELM327Protocol.parseResponse("0105", coolant!!))
+
+        val rpm = ELM327Protocol.normalizeFreezeFrameResponse("010C", "7E8 06 42 0C 00 1A F8")
+        assertEquals("410C1AF8", rpm)
+        assertEquals(1726, ELM327Protocol.parseResponse("010C", rpm!!))
+        assertEquals(null, ELM327Protocol.normalizeFreezeFrameResponse("0105", "420C005A"))
     }
 
     @Test

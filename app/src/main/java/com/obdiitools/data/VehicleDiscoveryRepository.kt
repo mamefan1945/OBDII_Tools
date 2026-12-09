@@ -54,10 +54,21 @@ class VehicleDiscoveryRepository @Inject constructor(@ApplicationContext context
         )
         save((_profiles.value.filterNot{it.id==id}+profile).sortedByDescending{it.lastSeenMs})
     }
-    @Synchronized fun recordMazdaDids(items:List<VehicleDiscoveryItem>) {
-        val old=_profiles.value.firstOrNull{it.make.equals("Mazda",true)}?:return
-        val updated=old.copy(lastSeenMs=System.currentTimeMillis(),items=(old.items+items).distinctBy{it.key})
-        save((_profiles.value.filterNot{it.id==old.id}+updated).sortedByDescending{it.lastSeenMs})
+    @Synchronized fun recordMazdaDids(items: List<VehicleDiscoveryItem>, vin: String? = null) {
+        val normalizedVin = vin.orEmpty().uppercase().filter { it.isLetterOrDigit() }
+            .takeIf { it.matches(Regex("^[A-HJ-NPR-Z0-9]{17}$")) && it != "00000000000000000" }
+        val mazdaProfiles = _profiles.value.filter { it.make.equals("Mazda", ignoreCase = true) }
+        val old = if (normalizedVin != null) {
+            mazdaProfiles.firstOrNull { it.id == normalizedVin }
+        } else {
+            // Without a VIN, update only when there is exactly one unambiguous Mazda profile.
+            mazdaProfiles.singleOrNull()
+        } ?: return
+        // New observations must replace older entries with the same ECU/DID key.
+        val merged = (old.items.associateBy { it.key } + items.associateBy { it.key })
+            .values.sortedBy { it.key }
+        val updated = old.copy(lastSeenMs = System.currentTimeMillis(), items = merged)
+        save((_profiles.value.filterNot { it.id == old.id } + updated).sortedByDescending { it.lastSeenMs })
     }
     private fun save(list:List<VehicleDiscoveryProfile>) {
         val a=JSONArray()
