@@ -118,13 +118,24 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
 
     override suspend fun pingEcu(address: String): String = withContext(Dispatchers.IO) {
         var headerChanged = false
+        suspend fun readOptionalEcuResponse(timeoutMs: Long): List<String> {
+            return try {
+                readResponseLines(timeoutMs)
+            } catch (error: java.io.IOException) {
+                // An ECU that does not implement UDS/OBD is a normal empty scan result.
+                // Recover the ELM prompt before trying the next service/address; only
+                // abort the scan if the adapter itself cannot recover.
+                if (!isConnected || !recoverCommandMode()) throw error
+                emptyList()
+            }
+        }
         try {
             prepareForCommand()
             sendRaw("ATSH $address")
             headerChanged = true
             readResponseLines(1000)
             sendRaw("1001")
-            val udsLines = readResponseLines(timeoutMs = 600)
+            val udsLines = readOptionalEcuResponse(600)
             val udsResponse = udsLines.joinToString("\n")
             val udsEvidence = udsLines.any { line ->
                 val frame = line.replace(Regex("(?i)^[0-9A-F]:"), "")
@@ -134,10 +145,8 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
             if (udsEvidence) {
                 udsResponse
             } else {
-                // Some legislated OBD ECUs answer PID support requests but do not
-                // implement UDS default-session control. Probe the standard OBD path.
                 sendRaw("0100")
-                readResponseLines(timeoutMs = 1000).joinToString("\n")
+                readOptionalEcuResponse(1000).joinToString("\n")
             }
         } catch (cancelled: CancellationException) {
             throw cancelled

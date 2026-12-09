@@ -155,14 +155,14 @@ class ELM327ProtocolTest {
     @Test
     fun dtcParserRejectsNegativeResponsesAndAdapterChatter() {
         assertEquals(emptyList<String>(), ELM327Protocol.parseDTCs("7F 03 11").map { it.code })
-        assertEquals(emptyList<String>(), ELM327Protocol.parseDTCs("SEARCHING...\\n7F 03 11").map { it.code })
+        assertEquals(emptyList<String>(), ELM327Protocol.parseDTCs(listOf("SEARCHING...", "7F 03 11").joinToString(System.lineSeparator())).map { it.code })
         assertEquals(emptyList<String>(), ELM327Protocol.parseDTCs("7F 07 11", isPending = true).map { it.code })
     }
 
     @Test
     fun dtcParserDecodesPositiveCanAndRepeatedFrameResponses() {
-        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs("SEARCHING...\\n7E8 06 43 02 01 33 00 00").map { it.code })
-        assertEquals(listOf("P0133", "P0420"), ELM327Protocol.parseDTCs("43 02 01 33\\n43 02 04 20").map { it.code })
+        assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs(listOf("SEARCHING...", "7E8 06 43 02 01 33 00 00").joinToString(System.lineSeparator())).map { it.code })
+        assertEquals(listOf("P0133", "P0420"), ELM327Protocol.parseDTCs(listOf("43 02 01 33", "43 02 04 20").joinToString(System.lineSeparator())).map { it.code })
         assertEquals(listOf("P0133"), ELM327Protocol.parseDTCs("47 01 01 33", isPending = true).map { it.code })
     }
 

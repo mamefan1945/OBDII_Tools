@@ -380,13 +380,23 @@ class ELM327BleConnection(
 
     override suspend fun pingEcu(address: String): String = withContext(Dispatchers.IO) {
         var headerChanged = false
+        suspend fun readOptionalEcuResponse(timeoutMs: Long): List<String> {
+            return try {
+                readResponseLines(timeoutMs)
+            } catch (error: java.io.IOException) {
+                // No reply from an unpopulated ECU address is expected during a sweep.
+                // Re-synchronize the ELM prompt and continue with the standard OBD probe.
+                if (!isConnected || !recoverCommandMode()) throw error
+                emptyList()
+            }
+        }
         try {
             prepareForCommand()
             sendRaw("ATSH $address")
             headerChanged = true
             readResponseLines(1000)
             sendRaw("1001")
-            val udsLines = readResponseLines(900)
+            val udsLines = readOptionalEcuResponse(900)
             val udsResponse = udsLines.joinToString("\n")
             val udsEvidence = udsLines.any { line ->
                 val frame = line.replace(Regex("(?i)^[0-9A-F]:"), "")
@@ -396,9 +406,8 @@ class ELM327BleConnection(
             if (udsEvidence) {
                 udsResponse
             } else {
-                // Fallback for standard OBD ECUs that do not answer UDS session control.
                 sendRaw("0100")
-                readResponseLines(1500).joinToString("\n")
+                readOptionalEcuResponse(1500).joinToString("\n")
             }
         } finally {
             if (headerChanged) withContext(NonCancellable) {

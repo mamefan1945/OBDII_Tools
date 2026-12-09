@@ -1508,11 +1508,15 @@ class OBDRepository @Inject constructor(
                     // (VIN fetch, DTC scan, etc.). Prevents stale ATSH, echo, or header settings
                     // from breaking response parsing.
                     val conn = connection ?: break
-                    runCatching {
+                    try {
                         conn.query("ATSH 7DF", 300)
                         conn.query("ATE0", 300)
                         conn.query("ATH0", 300)
                         conn.query("ATS0", 300)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        // The next live PID request will report an unrecoverable adapter state.
                     }
                 }
                 try {
@@ -1527,7 +1531,13 @@ class OBDRepository @Inject constructor(
                         var recovered = false
                         repeat(2) { attempt ->
                             if (!recovered && activeConnection.isConnected) {
-                                recovered = runCatching { activeConnection.recoverCommandMode() }.getOrDefault(false)
+                                recovered = try {
+                                    activeConnection.recoverCommandMode()
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    false
+                                }
                                 sessionRepository.recordDiagnosticEvent(
                                     "OBD_TRANSACTION_RECOVERY",
                                     "attempt=${attempt + 1}; recovered=$recovered; transportConnected=${activeConnection.isConnected}; error=${e.message.orEmpty().take(180)}"
@@ -1572,7 +1582,13 @@ class OBDRepository @Inject constructor(
                     // Silence alone is not proof that the BLE link has dropped. Probe
                     // the ELM command channel in-band and keep the session alive if the
                     // adapter responds; only a native GATT disconnect ends the transport.
-                    val recovered = runCatching { conn.recoverCommandMode() }.getOrDefault(false)
+                    val recovered = try {
+                        conn.recoverCommandMode()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        false
+                    }
                     sessionRepository.recordDiagnosticEvent(
                         "OBD_SILENCE_RECOVERY",
                         "silence_ms=${silenceMs}; recovered=${recovered}; transportConnected=${conn.isConnected}; ${conn.transportStatusDescription}"
@@ -1748,10 +1764,6 @@ class OBDRepository @Inject constructor(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (error: Exception) {
                 lastMazdaGearFailureAtMs = now
                 recordMazdaDiagnosticEventThrottled(
@@ -1789,10 +1801,6 @@ class OBDRepository @Inject constructor(
                         detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (cancelled: CancellationException) {
-                throw cancelled
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1849,10 +1857,6 @@ class OBDRepository @Inject constructor(
                             detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                         )
                     }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -2093,8 +2097,12 @@ class OBDRepository @Inject constructor(
             throw e
         } finally {
             // Preserve both the original response and any post-restore retry.
-            runCatching {
+            try {
                 recordFuelPidIoTrace(pid, traceStage, timeoutMs, traceLines, selected, parsed, error)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Diagnostics must not replace the sensor result or original transport error.
             }
         }
     }
@@ -2435,10 +2443,6 @@ class OBDRepository @Inject constructor(
                 _freezeFrames.value = emptyList()
                 true
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

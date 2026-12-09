@@ -9,7 +9,7 @@ import org.junit.Test
 class ReadinessMonitorsTest {
     @Test
     fun parsesExactPid0101ResponseIncludingCanHeaders() {
-        val status = parseReadinessStatus("SEARCHING...\\n7E8 06 41 01 80 00 FF 00")
+        val status = parseReadinessStatus(listOf("SEARCHING...", "7E8 06 41 01 80 00 FF 00").joinToString(System.lineSeparator()))
         assertNotNull(status)
         assertTrue(status!!.milOn)
         assertEquals(0, status.dtcCount)
