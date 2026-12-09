@@ -700,15 +700,42 @@ class OBDRepository @Inject constructor(
      * Nissan probes configure ATCRA/ATFCSH/ATFCSD; restoring only ATSH leaves
      * adapter state that can suppress responses from the next ECU.
      */
-    private suspend fun OBDConnection.restoreFunctionalObdAdapterState() {
-        runCatching { query("ATCRA", 300) }
-        runCatching { query("ATFCSM0", 300) }
-        runCatching { query("ATNL", 300) }
-        runCatching { query("ATSH 7DF", 300) }
-        runCatching { query("ATSP0", 600) }
-        runCatching { query("ATCAF1", 300) }
-        runCatching { query("ATH0", 300) }
-        runCatching { query("ATS0", 300) }
+    private suspend fun OBDConnection.restoreFunctionalObdAdapterState(): Boolean {
+        // Do not silently assume that the ELM accepted these settings. A stale
+        // receive filter or physical header can make every subsequent functional
+        // request look like an ECU NODATA response while BLE remains healthy.
+        val commands = listOf(
+            "ATCRA" to 300L,
+            "ATFCSM0" to 300L,
+            "ATNL" to 300L,
+            "ATSH 7DF" to 300L,
+            "ATSP0" to 600L,
+            "ATCAF1" to 300L,
+            "ATH0" to 300L,
+            "ATS0" to 300L,
+        )
+        val failures = mutableListOf<String>()
+        for ((command, timeoutMs) in commands) {
+            val response = runCatching { query(command, timeoutMs) }
+                .getOrElse { "ERROR: ${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
+            if (!response.trim().equals("OK", ignoreCase = true)) {
+                failures += "$command=${response.ifBlank { "<empty>" }.take(80)}"
+            }
+        }
+
+        // ATSP0 is auto-detect; prove the functional engine ECU is reachable
+        // before allowing the caller to retry a sensor PID.
+        val probe = runCatching { queryLines("0100", 5000) }.getOrDefault(emptyList())
+        val hasPositiveSupportResponse = probe.any { line ->
+            line.filterNot(Char::isWhitespace).uppercase().contains("4100")
+        }
+        if (!hasPositiveSupportResponse) failures += "0100=${probe.joinToString(" | ").ifBlank { "<empty>" }.take(120)}"
+
+        sessionRepository.recordDiagnosticEvent(
+            "OBD_ADAPTER_STATE_RESTORE",
+            "success=${failures.isEmpty()}; commands=${commands.size}; failures=${failures.joinToString("; ").ifBlank { "<none>" }}; probe=${probe.joinToString(" | ").take(180)}"
+        )
+        return failures.isEmpty()
     }
 
     private fun summarizeDiagnosticResponse(lines: List<String>): String {
@@ -1967,10 +1994,13 @@ class OBDRepository @Inject constructor(
                 SystemClock.elapsedRealtime() - lastFuelPidAdapterRecoveryAtMs >= 30_000L) {
                 lastFuelPidAdapterRecoveryAtMs = SystemClock.elapsedRealtime()
                 traceStage = "${stage}_AFTER_ADAPTER_RESTORE"
-                conn.restoreFunctionalObdAdapterState()
-                lines = conn.queryLines(pid, timeoutMs)
-                traceLines = traceLines + lines.map { "retry:$it" }
-                selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
+                val restored = conn.restoreFunctionalObdAdapterState()
+                traceLines = traceLines + "adapter_restore_success=$restored"
+                if (restored) {
+                    lines = conn.queryLines(pid, timeoutMs)
+                    traceLines = traceLines + lines.map { "retry:$it" }
+                    selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
+                }
             }
 
             val raw = selected ?: lines.joinToString(" | ")

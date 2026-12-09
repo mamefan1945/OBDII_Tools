@@ -138,14 +138,26 @@ object ELM327Protocol {
             .replace("\n", "")
             .replace(" ", "")
             .trim()
+            .uppercase()
 
-        if (cleaned.contains("NODATA") || cleaned.contains("ERROR") ||
-            cleaned.contains("?") || cleaned.isEmpty()) return null
+        if (cleaned.contains("NODATA") || cleaned.contains("NO DATA") ||
+            cleaned.contains("ERROR") || cleaned.contains("?") || cleaned.isEmpty()) return null
+
+        // A Mode 01 value is valid only when the ECU returned the positive
+        // response service (41) and the exact PID requested. In particular,
+        // negative responses such as 7F 01 11 must never be decoded as data.
+        val normalizedPid = pid.uppercase()
+        val mode01Response = if (normalizedPid.matches(Regex("^01[0-9A-F]{2}$"))) {
+            val positivePrefix = "41" + normalizedPid.takeLast(2)
+            val responseStart = cleaned.indexOf(positivePrefix)
+            if (responseStart < 0) return null
+            cleaned.substring(responseStart)
+        } else cleaned
 
         return try {
             when (pid) {
                 PID.RPM -> {
-                    val bytes = extractBytes(cleaned, 2)
+                    val bytes = extractBytes(mode01Response, 2)
                     if (bytes.size < 2) null
                     else ((bytes[0] * 256) + bytes[1]) / 4
                 }

@@ -106,4 +106,19 @@ class ELM327ProtocolTest {
         assertEquals(46.6f, values["0110"] as Float, 0.001f)
     }
 
+    @Test
+    fun rejectsMode01NegativeResponsesInsteadOfDecodingThemAsSensorValues() {
+        assertEquals(null, ELM327Protocol.parseResponse("012F", "7F0111"))
+        assertEquals(null, ELM327Protocol.parseResponse("0146", "7F0111"))
+        assertEquals(null, ELM327Protocol.parseResponse("0110", "7F0112"))
+    }
+
+    @Test
+    fun mode01ParserRequiresMatchingPositiveServiceAndPid() {
+        assertEquals(null, ELM327Protocol.parseResponse("012F", "410C1AF8"))
+        assertEquals(null, ELM327Protocol.parseResponse("012F", "7E8037F0111"))
+        assertEquals(57.2549f, ELM327Protocol.parseResponse("012F", "7E803412F92") as Float, 0.001f)
+        assertEquals(1, ELM327Protocol.parseResponse("0146", "7E803414629"))
+    }
+
 }
