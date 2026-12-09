@@ -1954,6 +1954,29 @@ class OBDRepository @Inject constructor(
      * status/NODATA line even when another ECU response is present in the same
      * functional-request result.
      */
+    /**
+     * Mode 01 reads are idempotent. If an ELM transaction times out while the
+     * native Bluetooth transport is still connected, terminate the partial
+     * response, regain the prompt, and retry that same PID once instead of
+     * abandoning the entire polling pass.
+     */
+    private suspend fun queryMode01LinesWithRecovery(
+        conn: OBDConnection,
+        pid: String,
+        timeoutMs: Long,
+    ): List<String> {
+        return try {
+            conn.queryLines(pid, timeoutMs)
+        } catch (error: java.io.IOException) {
+            if (!conn.isConnected || !conn.recoverCommandMode()) throw error
+            sessionRepository.recordDiagnosticEvent(
+                "OBD_PID_TRANSACTION_RETRY",
+                "PID=$pid; timeout_ms=$timeoutMs; recovered_prompt=true; original_error=${error.message.orEmpty().take(180)}"
+            )
+            conn.queryLines(pid, timeoutMs)
+        }
+    }
+
     private suspend fun queryPolledPid(
         conn: OBDConnection,
         pid: String,
@@ -1961,7 +1984,9 @@ class OBDRepository @Inject constructor(
         stage: String,
     ): Pair<String, Any?> {
         if (!isFuelDiagnosticPid(pid)) {
-            val raw = conn.query(pid, timeoutMs)
+            val lines = queryMode01LinesWithRecovery(conn, pid, timeoutMs)
+            val raw = ELM327Protocol.findPositiveMode01Response(pid, lines)
+                ?: lines.joinToString(" | ")
             return raw to ELM327Protocol.parseResponse(pid, raw)
         }
 
@@ -1972,7 +1997,7 @@ class OBDRepository @Inject constructor(
         var error: String? = null
         var traceStage = stage
         try {
-            lines = conn.queryLines(pid, timeoutMs)
+            lines = queryMode01LinesWithRecovery(conn, pid, timeoutMs)
             traceLines = lines.map { "initial:$it" }
             selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
 
