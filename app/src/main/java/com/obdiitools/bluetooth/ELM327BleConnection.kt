@@ -120,10 +120,17 @@ class ELM327BleConnection(
             // connectGatt() may deliver the first callback before its returned
             // BluetoothGatt has been assigned to this field. Accept that initial
             // callback, but reject callbacks from a superseded GATT instance.
-            if (this@ELM327BleConnection.gatt != null &&
-                this@ELM327BleConnection.gatt !== gatt) {
+            val activeGatt = this@ELM327BleConnection.gatt
+            if (activeGatt != null && activeGatt !== gatt) {
                 AppLogger.w(TAG, "Ignoring stale GATT connection callback status=$status newState=$newState")
                 return
+            }
+            // Android can deliver the first callback before connectGatt() returns.
+            // Adopt that exact GATT instance so the immediately following
+            // onServicesDiscovered callback is not mistaken for a stale callback.
+            if (activeGatt == null) {
+                this@ELM327BleConnection.gatt = gatt
+                AppLogger.d(TAG, "Adopted initial GATT instance from early connection callback")
             }
             lastGattStatus = status
             lastGattNewState = newState
