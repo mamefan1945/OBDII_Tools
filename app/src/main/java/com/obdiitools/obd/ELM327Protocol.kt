@@ -194,22 +194,6 @@ object ELM327Protocol {
         return "41" + normalizedPid.takeLast(2) + response.substring(6)
     }
 
-    /**
-     * Convert a Mode 02 freeze-frame response (42, PID, frame number, data)
-     * into the equivalent Mode 01-shaped payload for the shared PID decoder.
-     */
-    fun normalizeFreezeFrameResponse(pid: String, rawResponse: String): String? {
-        val normalizedPid = pid.uppercase()
-        if (!normalizedPid.matches(Regex("^01[0-9A-F]{2}$"))) return null
-        val compact = rawResponse.filterNot(Char::isWhitespace).uppercase()
-        val prefix = "42" + normalizedPid.takeLast(2)
-        val start = compact.indexOf(prefix)
-        if (start < 0) return null
-        val response = compact.substring(start)
-        if (response.length < 8 || response.length % 2 != 0) return null
-        return "41" + normalizedPid.takeLast(2) + response.substring(6)
-    }
-
     fun parseResponse(pid: String, rawResponse: String): Any? {
         val cleaned = rawResponse
             .replace("\r", "")
