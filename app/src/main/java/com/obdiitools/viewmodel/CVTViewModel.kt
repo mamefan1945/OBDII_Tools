@@ -189,6 +189,8 @@ class CVTViewModel @Inject constructor(
                 _rawCapture.value = repository.captureNissanCvt7RawData(address) { progress ->
                     _rawCapture.value = progress
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _rawCapture.value = "Capture failed: ${error.message ?: "unknown error"}"
             } finally {
@@ -217,6 +219,8 @@ class CVTViewModel @Inject constructor(
                         "${codes.size} stored CVT fault code${if (codes.size == 1) "" else "s"} reported by the TCM."
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _cvtDtcStatus.value = "CVT code read failed: ${error.message ?: "unknown error"}"
             } finally {
@@ -241,6 +245,8 @@ class CVTViewModel @Inject constructor(
                     _cvtDeterioration.value = result
                     _cvtDeteriorationStatus.value = "Read from the confirmed CVT7 controller. Nissan's RE0F11A reference threshold is 210,000 points."
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 _cvtDeteriorationStatus.value = "Deterioration read failed: ${error.message ?: "unknown error"}"
             } finally {

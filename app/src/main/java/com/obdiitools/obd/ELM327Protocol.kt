@@ -154,7 +154,7 @@ object ELM327Protocol {
         return result
     }
 
-    private fun responsePayloadBytes(pid: String): Int = when (normalizedPid) {
+    private fun responsePayloadBytes(pid: String): Int = when (pid.uppercase()) {
         PID.RPM, PID.MAF, PID.O2_B1S1, PID.O2_B1S2, PID.O2_B2S1, PID.O2_B2S2 -> 2
         else -> 1
     }
@@ -194,6 +194,22 @@ object ELM327Protocol {
         return "41" + normalizedPid.takeLast(2) + response.substring(6)
     }
 
+    /**
+     * Convert a Mode 02 freeze-frame response (42, PID, frame number, data)
+     * into the equivalent Mode 01-shaped payload for the shared PID decoder.
+     */
+    fun normalizeFreezeFrameResponse(pid: String, rawResponse: String): String? {
+        val normalizedPid = pid.uppercase()
+        if (!normalizedPid.matches(Regex("^01[0-9A-F]{2}$"))) return null
+        val compact = rawResponse.filterNot(Char::isWhitespace).uppercase()
+        val prefix = "42" + normalizedPid.takeLast(2)
+        val start = compact.indexOf(prefix)
+        if (start < 0) return null
+        val response = compact.substring(start)
+        if (response.length < 8 || response.length % 2 != 0) return null
+        return "41" + normalizedPid.takeLast(2) + response.substring(6)
+    }
+
     fun parseResponse(pid: String, rawResponse: String): Any? {
         val cleaned = rawResponse
             .replace("\r", "")
@@ -217,7 +233,7 @@ object ELM327Protocol {
         } else cleaned
 
         return try {
-            when (pid) {
+            when (normalizedPid) {
                 PID.RPM -> {
                     val bytes = extractBytes(mode01Response, 2)
                     if (bytes.size < 2) null
@@ -287,75 +303,47 @@ object ELM327Protocol {
     }
 
     fun parseDTCs(rawResponse: String, isPending: Boolean = false): List<DTC> {
-        val dtcs = mutableListOf<DTC>()
-        val cleaned = rawResponse
-            .replace("\r", " ")
-            .replace("\n", " ")
-            .trim()
-
-        if (cleaned.contains("NODATA") || cleaned.contains("NO DATA") ||
-            cleaned.contains("ERROR")) return emptyList()
-
         val responsePrefix = if (isPending) "47" else "43"
+        val negativePrefix = if (isPending) "7F07" else "7F03"
+        val dataBytes = mutableListOf<Int>()
+        var sawPositiveResponse = false
 
-        // ATS0 (spaces off) is set during init so responses arrive as a compact hex string
-        // (e.g. "43020301042000"). Fall back to space-split for adapters that send spaces.
-        val hexData: MutableList<String> = if (cleaned.contains(' ')) {
-            cleaned.split(" ")
-                .filter { it.length == 2 && it.all { c -> c.isLetterOrDigit() } }
-                .toMutableList()
-        } else {
-            (cleaned.indices step 2)
-                .mapNotNull { j ->
-                    if (j + 1 < cleaned.length)
-                        cleaned.substring(j, j + 2)
-                            .takeIf { s -> s.all { c -> c.isLetterOrDigit() } }
-                    else null
-                }
-                .toMutableList()
-        }
+        rawResponse.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim().replace(Regex("(?i)^[0-9A-F]:"), "")
+                .filterNot(Char::isWhitespace).uppercase()
+            if (line.isEmpty()) return@forEach
+            val responseStart = line.indexOf(responsePrefix)
+            val negativeStart = line.indexOf(negativePrefix)
+            if (negativeStart >= 0 && (responseStart < 0 || negativeStart < responseStart)) return@forEach
 
-        // Multi-line CAN responses repeat the frame header (e.g. "43 03 …\n43 00 …").
-        // Remove any responsePrefix+count pairs beyond the first so they don't decode as phantom DTCs.
-        var fi = 2
-        while (fi < hexData.size) {
-            if (hexData[fi].equals(responsePrefix, ignoreCase = true)) {
-                hexData.removeAt(fi)
-                if (fi < hexData.size) hexData.removeAt(fi)
-            } else {
-                fi++
+            if (responseStart >= 0) {
+                // Mode 03/07 positive response is service + DTC count + DTC bytes.
+                // CAN headers and ELM frame indexes may precede the service byte.
+                val payload = line.substring(responseStart + 2)
+                if (payload.length < 2 || payload.length % 2 != 0 ||
+                    !payload.all { it in "0123456789ABCDEF" }) return@forEach
+                val bytes = payload.chunked(2).mapNotNull { it.toIntOrNull(16) }
+                // Each positive response frame carries its own count byte.
+                dataBytes += bytes.drop(1)
+                sawPositiveResponse = true
+            } else if (sawPositiveResponse && line.length % 2 == 0 &&
+                line.all { it in "0123456789ABCDEF" }) {
+                // ISO-TP continuation line without a repeated service/count header.
+                dataBytes += line.chunked(2).mapNotNull { it.toIntOrNull(16) }
             }
         }
 
-        var i = 0
-        while (i < hexData.size - 1) {
-            val byte1Str = hexData[i]
-            val byte2Str = hexData[i + 1]
-
-            // CAN Mode 03 response: <mode byte 43> <count byte> <DTC pairs...>
-            // Only check at position 0 so legitimate 0x43 DTC data bytes are not skipped.
-            if (i == 0 && byte1Str.equals(responsePrefix, ignoreCase = true)) {
-                i += 2  // skip mode byte + count byte
-                continue
-            }
-
-            try {
-                val byte1 = byte1Str.toInt(16)
-                val byte2 = byte2Str.toInt(16)
-
-                if (byte1 == 0 && byte2 == 0) {
-                    i += 2
-                    continue
-                }
-
+        if (!sawPositiveResponse) return emptyList()
+        val dtcs = mutableListOf<DTC>()
+        var index = 0
+        while (index + 1 < dataBytes.size) {
+            val byte1 = dataBytes[index]
+            val byte2 = dataBytes[index + 1]
+            if (byte1 != 0 || byte2 != 0) {
                 val code = decodeDTCBytes(byte1, byte2)
-                if (code.isNotEmpty()) {
-                    dtcs.add(DTC(code = code, isPending = isPending))
-                }
-            } catch (e: Exception) {
-                // skip malformed bytes
+                if (code.isNotEmpty()) dtcs.add(DTC(code = code, isPending = isPending))
             }
-            i += 2
+            index += 2
         }
         return dtcs
     }

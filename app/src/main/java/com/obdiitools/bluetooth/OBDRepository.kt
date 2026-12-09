@@ -738,16 +738,29 @@ class OBDRepository @Inject constructor(
         )
         val failures = mutableListOf<String>()
         for ((command, timeoutMs) in commands) {
-            val response = runCatching { query(command, timeoutMs) }
-                .getOrElse { "ERROR: ${it.javaClass.simpleName}: ${it.message.orEmpty()}" }
-            if (!response.trim().equals("OK", ignoreCase = true)) {
-                failures += "$command=${response.ifBlank { "<empty>" }.take(80)}"
+            // query() filters the ELM "OK" acknowledgement; inspect raw lines.
+            val responseLines = try {
+                queryLines(command, timeoutMs)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                listOf("ERROR: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+            }
+            if (responseLines.none { it.trim().equals("OK", ignoreCase = true) }) {
+                val response = responseLines.joinToString(" | ").ifBlank { "<empty>" }
+                failures += "$command=${response.take(80)}"
             }
         }
 
         // ATSP0 is auto-detect; prove the functional engine ECU is reachable
         // before allowing the caller to retry a sensor PID.
-        val probe = runCatching { queryLines("0100", 5000) }.getOrDefault(emptyList())
+        val probe = try {
+            queryLines("0100", 5000)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
         val hasPositiveSupportResponse = probe.any { line ->
             line.filterNot(Char::isWhitespace).uppercase().contains("4100")
         }
@@ -1737,6 +1750,8 @@ class OBDRepository @Inject constructor(
                 throw cancelled
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 lastMazdaGearFailureAtMs = now
                 recordMazdaDiagnosticEventThrottled(
@@ -1774,6 +1789,8 @@ class OBDRepository @Inject constructor(
                         detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (cancelled: CancellationException) {
@@ -1832,6 +1849,8 @@ class OBDRepository @Inject constructor(
                             detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                         )
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (cancelled: CancellationException) {
@@ -2410,6 +2429,8 @@ class OBDRepository @Inject constructor(
                 _freezeFrames.value = emptyList()
                 true
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (cancelled: CancellationException) {

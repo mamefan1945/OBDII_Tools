@@ -43,7 +43,7 @@ object SessionExporter {
         }
     }
 
-    private fun buildCsv(
+    internal fun buildCsv(
         session: SessionEntity,
         points: List<SessionDataPoint>,
         options: SessionShareOptions,
@@ -126,12 +126,16 @@ object SessionExporter {
             "rpm", "speed_kph", "coolant_c", "throttle_pct", "engine_load_pct",
             "maf_g_s", "fuel_level_pct", "battery_v", "ambient_temp_c",
         )
-        if (options.includeCvtTelemetry) columns += listOf(
-            "cvt_speed_kph", "cvt_speed_aux_byte6_raw", "obd_minus_cvt_speed_kph", "cvt_engine_rpm", "cvt_slip_rpm", "cvt_slip_raw_hex",
-            "cvt_slip_endpoint_candidate", "cvt_temp_c", "cvt_ratio",
-            "cvt_primary_pressure_mpa", "cvt_secondary_pressure_mpa",
-            "cvt_target_secondary_pressure_mpa",
-        )
+        if (options.includeCvtTelemetry) {
+            columns += listOf("cvt_speed_kph", "cvt_speed_aux_byte6_raw")
+            if (options.includeObdTelemetry) columns += "obd_minus_cvt_speed_kph"
+            columns += listOf(
+                "cvt_engine_rpm", "cvt_slip_rpm", "cvt_slip_raw_hex",
+                "cvt_slip_endpoint_candidate", "cvt_temp_c", "cvt_ratio",
+                "cvt_primary_pressure_mpa", "cvt_secondary_pressure_mpa",
+                "cvt_target_secondary_pressure_mpa",
+            )
+        }
         if (options.includeMazdaTcmTelemetry) columns += listOf(
             "mazda_selected_gear", "mazda_transmission_temp_c",
             "mazda_front_left_wheel_speed_kph", "mazda_front_right_wheel_speed_kph",
@@ -140,12 +144,16 @@ object SessionExporter {
             "mazda_wheel_speed_spread_kph",
         )
         columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
-        if (options.includeGps) columns += listOf(
-            "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph",
-            "gps_timestamp_ms", "obd_timestamp_ms", "gps_speed_accuracy_mps", "gps_obd_time_delta_ms",
-            "speed_calibration_pair_eligible", "gps_minus_obd_speed_kph",
-            "gps_bearing_deg", "gps_bearing_accuracy_deg",
-        )
+        if (options.includeGps) {
+            columns += listOf(
+                "latitude", "longitude", "gps_accuracy_m", "gps_speed_kph", "gps_timestamp_ms",
+            )
+            if (options.includeObdTelemetry) columns += listOf(
+                "obd_timestamp_ms", "gps_obd_time_delta_ms",
+                "speed_calibration_pair_eligible", "gps_minus_obd_speed_kph",
+            )
+            columns += listOf("gps_speed_accuracy_mps", "gps_bearing_deg", "gps_bearing_accuracy_deg")
+        }
         columns += listOf(
             "cvt_timestamp_ms", "accelerometer_timestamp_ms", "linear_accel_x_mps2",
             "linear_accel_y_mps2", "linear_accel_z_mps2", "gyroscope_timestamp_ms",
@@ -168,23 +176,28 @@ object SessionExporter {
                 pt.batteryVoltage?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 pt.ambientTempC?.toString().orEmpty(),
             )
-            if (options.includeCvtTelemetry) row += listOf(
-                pt.cvtSpeedKph?.toString().orEmpty(),
-                pt.cvtSpeedAuxByte6Raw?.toString().orEmpty(),
-                if (pt.speedKph != null && pt.cvtSpeedKph != null &&
+            if (options.includeCvtTelemetry) {
+                row += listOf(
+                    pt.cvtSpeedKph?.toString().orEmpty(),
+                    pt.cvtSpeedAuxByte6Raw?.toString().orEmpty(),
+                )
+                if (options.includeObdTelemetry) row += if (
+                    pt.speedKph != null && pt.cvtSpeedKph != null &&
                     pt.obdTimestampMs != null && pt.cvtTimestampMs != null &&
-                    kotlin.math.abs(pt.obdTimestampMs - pt.cvtTimestampMs) <= 300L)
-                    (pt.speedKph - pt.cvtSpeedKph).toString() else "",
-                pt.cvtEngineRpm?.toString().orEmpty(),
-                pt.cvtSlipRpm?.toString().orEmpty(),
-                pt.cvtSlipRpm?.let(::rawSlipHex).orEmpty(),
-                pt.cvtSlipRpm?.let { isSlipEndpoint(it).toString() }.orEmpty(),
-                pt.cvtTempC?.toString().orEmpty(),
-                pt.cvtRatio?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
-                pt.cvtPrimaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
-                pt.cvtSecondaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
-                pt.cvtTargetSecondaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
-            )
+                    kotlin.math.abs(pt.obdTimestampMs - pt.cvtTimestampMs) <= 300L
+                ) (pt.speedKph - pt.cvtSpeedKph).toString() else ""
+                row += listOf(
+                    pt.cvtEngineRpm?.toString().orEmpty(),
+                    pt.cvtSlipRpm?.toString().orEmpty(),
+                    pt.cvtSlipRpm?.let(::rawSlipHex).orEmpty(),
+                    pt.cvtSlipRpm?.let { isSlipEndpoint(it).toString() }.orEmpty(),
+                    pt.cvtTempC?.toString().orEmpty(),
+                    pt.cvtRatio?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.cvtPrimaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.cvtSecondaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.cvtTargetSecondaryPressureMpa?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                )
+            }
             if (options.includeMazdaTcmTelemetry) {
                 val wheelSpeeds = listOfNotNull(
                     pt.mazdaFrontLeftWheelSpeedKph,
@@ -211,24 +224,30 @@ object SessionExporter {
                 pt.diagnosticEventType?.let(::csvSafeCell).orEmpty(),
                 pt.diagnosticEventDetail?.let(::csvSafeCell).orEmpty(),
             )
-            if (options.includeGps) row += listOf(
-                pt.latitude?.let { "%.7f".format(Locale.US, it) }.orEmpty(),
-                pt.longitude?.let { "%.7f".format(Locale.US, it) }.orEmpty(),
-                pt.accuracy?.let { "%.1f".format(Locale.US, it) }.orEmpty(),
-                pt.gpsSpeedKph?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
-                pt.gpsTimestampMs?.toString().orEmpty(),
-                pt.obdTimestampMs?.toString().orEmpty(),
-                pt.gpsSpeedAccuracyMps?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
-                if (pt.gpsTimestampMs != null && pt.obdTimestampMs != null) (pt.gpsTimestampMs - pt.obdTimestampMs).toString() else "",
-                SpeedCalibrationAnalyzer.isEligiblePair(pt).toString(),
-                if (pt.gpsSpeedKph != null && pt.speedKph != null &&
-                    pt.gpsTimestampMs != null && pt.obdTimestampMs != null &&
-                    kotlin.math.abs(pt.gpsTimestampMs - pt.obdTimestampMs) <= 300L &&
-                    SpeedCalibrationAnalyzer.isEligiblePair(pt))
-                    "%.2f".format(Locale.US, pt.gpsSpeedKph - pt.speedKph) else "",
-                pt.gpsBearingDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
-                pt.gpsBearingAccuracyDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
-            )
+            if (options.includeGps) {
+                row += listOf(
+                    pt.latitude?.let { "%.7f".format(Locale.US, it) }.orEmpty(),
+                    pt.longitude?.let { "%.7f".format(Locale.US, it) }.orEmpty(),
+                    pt.accuracy?.let { "%.1f".format(Locale.US, it) }.orEmpty(),
+                    pt.gpsSpeedKph?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                    pt.gpsTimestampMs?.toString().orEmpty(),
+                )
+                if (options.includeObdTelemetry) row += listOf(
+                    pt.obdTimestampMs?.toString().orEmpty(),
+                    if (pt.gpsTimestampMs != null && pt.obdTimestampMs != null) (pt.gpsTimestampMs - pt.obdTimestampMs).toString() else "",
+                    SpeedCalibrationAnalyzer.isEligiblePair(pt).toString(),
+                    if (pt.gpsSpeedKph != null && pt.speedKph != null &&
+                        pt.gpsTimestampMs != null && pt.obdTimestampMs != null &&
+                        kotlin.math.abs(pt.gpsTimestampMs - pt.obdTimestampMs) <= 300L &&
+                        SpeedCalibrationAnalyzer.isEligiblePair(pt))
+                        "%.2f".format(Locale.US, pt.gpsSpeedKph - pt.speedKph) else "",
+                )
+                row += listOf(
+                    pt.gpsSpeedAccuracyMps?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                    pt.gpsBearingDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                    pt.gpsBearingAccuracyDegrees?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                )
+            }
             row += listOf(
                 pt.cvtTimestampMs?.toString().orEmpty(),
                 pt.accelerometerTimestampMs?.toString().orEmpty(),

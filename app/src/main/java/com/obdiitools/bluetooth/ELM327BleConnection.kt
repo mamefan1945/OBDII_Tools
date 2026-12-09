@@ -333,6 +333,8 @@ class ELM327BleConnection(
             responseDesynchronized = false
             AppLogger.w(TAG, "Recovered ELM command mode after incomplete transaction; response=$lines")
             true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             AppLogger.e(TAG, "ELM command-mode recovery failed; gattConnected=$isConnected: ${error.message}")
             false

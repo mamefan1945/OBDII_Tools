@@ -91,6 +91,8 @@ class UdsViewModel @Inject constructor(
                 val noResponseCount = hits.count { " | NO RESPONSE | " in it }
                 _nissanProbeStatus.value =
                     "Sweep complete on 0x$address: $positiveCount positive, $negativeCount negative, $noResponseCount no-response (256 requests).";
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _nissanProbeStatus.value = "Probe failed: ${e.message ?: e.javaClass.simpleName}"
             } finally {
@@ -265,6 +267,8 @@ class UdsViewModel @Inject constructor(
                 } else {
                     "ECU $address — request 21$identifier\n$raw"
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _mode21Result.value = "ECU $address — request 21$identifier failed: ${e.message ?: e.javaClass.simpleName}"
             } finally {
