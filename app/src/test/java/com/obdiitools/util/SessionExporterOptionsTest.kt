@@ -2,6 +2,7 @@ package com.obdiitools.util
 
 import com.obdiitools.data.SessionDataPoint
 import com.obdiitools.data.SessionEntity
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
