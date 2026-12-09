@@ -1480,12 +1480,17 @@ class OBDRepository @Inject constructor(
                             continue
                         }
                     }
+                    val failedTransport = connection
+                    val transportState = failedTransport?.transportStatusDescription ?: "connection reference unavailable"
+                    val transportConnected = failedTransport?.isConnected == true
                     sessionRepository.recordDiagnosticEvent(
                         "OBD_CONNECTION_LOST",
-                        "Polling aborted: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(220)}; transportConnected=${connection?.isConnected}"
+                        "Polling aborted: ${e.javaClass.simpleName}: ${e.message.orEmpty().take(220)}; " +
+                            "transportConnected=$transportConnected; $transportState"
                     )
                     _connectionState.value = ConnectionState.Error(
-                        if (connection?.isConnected == true) "Adapter is connected but not responding" else "Connection lost: ${e.message}"
+                        if (transportConnected) "Adapter is connected but not responding"
+                        else "Bluetooth connection lost: $transportState"
                     )
                     disconnect()
                     return@launch
