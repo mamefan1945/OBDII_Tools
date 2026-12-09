@@ -61,7 +61,7 @@ import com.obdiitools.viewmodel.SessionViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.selects.onAwait
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -389,10 +389,11 @@ private suspend fun fetchSpeedLimitKph(lat: Double, lon: Double): Float? = withC
         val connectionRefs = OVERPASS_ENDPOINTS.map {
             java.util.concurrent.atomic.AtomicReference<HttpURLConnection?>(null)
         }
+        val completedResults = Channel<Float?>(OVERPASS_ENDPOINTS.size)
         val jobs = OVERPASS_ENDPOINTS.mapIndexed { index, endpoint ->
             async {
                 var conn: HttpURLConnection? = null
-                try {
+                val result = try {
                     val opened = URL("$endpoint?data=$encoded").openConnection() as HttpURLConnection
                     conn = opened
                     connectionRefs[index].set(opened)
@@ -402,19 +403,22 @@ private suspend fun fetchSpeedLimitKph(lat: Double, lon: Double): Float? = withC
                     val code = opened.responseCode
                     if (code != 200) {
                         android.util.Log.w("SpeedLimit", "$endpoint HTTP $code")
-                        return@async null
+                        null
+                    } else {
+                        val json = opened.inputStream.bufferedReader().use { it.readText() }
+                        val elements = JSONObject(json).getJSONArray("elements")
+                        android.util.Log.d("SpeedLimit", "$endpoint -> ${elements.length()} way(s)")
+                        var speed: Float? = null
+                        for (i in 0 until elements.length()) {
+                            val tags = elements.getJSONObject(i).optJSONObject("tags") ?: continue
+                            val raw = tags.optString("maxspeed", "").takeIf { it.isNotEmpty() }
+                                ?: tags.optString("maxspeed:advisory", "").takeIf { it.isNotEmpty() }
+                                ?: continue
+                            speed = parseMaxspeedKph(raw)
+                            if (speed != null) break
+                        }
+                        speed
                     }
-                    val json = opened.inputStream.bufferedReader().use { it.readText() }
-                    val elements = JSONObject(json).getJSONArray("elements")
-                    android.util.Log.d("SpeedLimit", "$endpoint -> ${elements.length()} way(s)")
-                    for (i in 0 until elements.length()) {
-                        val tags = elements.getJSONObject(i).optJSONObject("tags") ?: continue
-                        val raw = tags.optString("maxspeed", "").takeIf { it.isNotEmpty() }
-                            ?: tags.optString("maxspeed:advisory", "").takeIf { it.isNotEmpty() }
-                            ?: continue
-                        return@async parseMaxspeedKph(raw)
-                    }
-                    null
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
@@ -426,23 +430,21 @@ private suspend fun fetchSpeedLimitKph(lat: Double, lon: Double): Float? = withC
                         connectionRefs[index].compareAndSet(opened, null)
                     }
                 }
+                completedResults.send(result)
             }
         }
 
-        val pending = jobs.toMutableList()
         try {
-            while (pending.isNotEmpty()) {
-                val (completed, result) = kotlinx.coroutines.selects.select<Pair<kotlinx.coroutines.Deferred<Float?>, Float?>>() {
-                    pending.forEach { deferred ->
-                        deferred.onAwait { value -> deferred to value }
-                    }
-                }
-                pending.remove(completed)
+            repeat(jobs.size) {
+                val result = completedResults.receive()
                 if (result != null) return@coroutineScope result
             }
             null
         } finally {
             jobs.forEach { it.cancel() }
+            completedResults.cancel()
+            // Abort outstanding blocking reads as soon as a mirror wins or the
+            // caller leaves the map screen.
             connectionRefs.forEach { it.getAndSet(null)?.disconnect() }
         }
     }
