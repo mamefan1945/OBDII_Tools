@@ -146,6 +146,9 @@ interface SessionDao {
     @Query("SELECT * FROM sessions WHERE endTimeMs IS NULL")
     suspend fun getOpenSessions(): List<SessionEntity>
 
+    @Query("SELECT MAX(timestampMs) FROM session_data_points WHERE sessionId = :sessionId")
+    suspend fun getLastDataPointTimestamp(sessionId: Long): Long?
+
     @Query("SELECT * FROM session_data_points WHERE sessionId = :sessionId ORDER BY timestampMs ASC")
     suspend fun getDataPointsForSession(sessionId: Long): List<SessionDataPoint>
 

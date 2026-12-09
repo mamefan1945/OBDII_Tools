@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +51,13 @@ class SessionRepository @Inject constructor(
     private var lastCvtPointMs: Long = 0L
     private var lastDedicatedSpeedSampleMs: Long = 0L
 
+    private suspend fun closeOpenSessionsAtLastSample() {
+        dao.getOpenSessions().forEach { orphan ->
+            val lastSampleMs = dao.getLastDataPointTimestamp(orphan.id) ?: orphan.startTimeMs
+            dao.updateSession(orphan.copy(endTimeMs = lastSampleMs.coerceAtLeast(orphan.startTimeMs)))
+        }
+    }
+
     private companion object {
         const val SESSION_POINT_MATCH_WINDOW_MS = 750L
         const val MAX_PENDING_DIAGNOSTIC_EVENTS = 1024
@@ -62,7 +71,13 @@ class SessionRepository @Inject constructor(
     private val _sessionFuelLitres = MutableStateFlow(0f)
     val sessionFuelLitres: StateFlow<Float> = _sessionFuelLitres.asStateFlow()
 
-    val allSessions: Flow<List<SessionEntity>> = dao.getAllSessions()
+    // Recover sessions left open by process death when history is first observed.
+    val allSessions: Flow<List<SessionEntity>> = flow {
+        lifecycleMutex.withLock {
+            if (currentSessionId == null) closeOpenSessionsAtLastSample()
+        }
+        emitAll(dao.getAllSessions())
+    }
 
     suspend fun startSession(
         deviceName: String,
@@ -75,8 +90,7 @@ class SessionRepository @Inject constructor(
         adapterRssi: Int? = null,
     ): Long = lifecycleMutex.withLock {
         if (currentSessionId != null) endSessionLocked()
-        val now = System.currentTimeMillis()
-        dao.getOpenSessions().forEach { orphan -> dao.updateSession(orphan.copy(endTimeMs = now)) }
+        closeOpenSessionsAtLastSample()
         val fingerprint = AdapterFingerprintClassifier.identify(
             advertisedName = deviceName,
             ati = adapterAti,
