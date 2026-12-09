@@ -748,6 +748,7 @@ class OBDRepository @Inject constructor(
             "ATST32" to 300L,
         )
         val failures = mutableListOf<String>()
+        val optionalUnsupported = mutableListOf<String>()
         for ((command, timeoutMs) in commands) {
             // query() filters the ELM "OK" acknowledgement; inspect raw lines.
             val responseLines = try {
@@ -765,7 +766,9 @@ class OBDRepository @Inject constructor(
                 // empty response/timeout must still fail restoration.
                 val explicitlyUnsupportedOptionalCommand =
                     command == "ATCRA" && responseLines.any { it.trim() == "?" }
-                if (!explicitlyUnsupportedOptionalCommand) {
+                if (explicitlyUnsupportedOptionalCommand) {
+                    optionalUnsupported += "$command=${response.take(80)}"
+                } else {
                     failures += "$command=${response.take(80)}"
                 }
             }
@@ -787,7 +790,7 @@ class OBDRepository @Inject constructor(
 
         sessionRepository.recordDiagnosticEvent(
             "OBD_ADAPTER_STATE_RESTORE",
-            "success=${failures.isEmpty()}; commands=${commands.size}; failures=${failures.joinToString("; ").ifBlank { "<none>" }}; probe=${probe.joinToString(" | ").take(180)}"
+            "success=${failures.isEmpty()}; commands=${commands.size}; optional_unsupported=${optionalUnsupported.joinToString("; ").ifBlank { "<none>" }}; failures=${failures.joinToString("; ").ifBlank { "<none>" }}; probe=${probe.joinToString(" | ").take(180)}"
         )
         return failures.isEmpty()
     }
