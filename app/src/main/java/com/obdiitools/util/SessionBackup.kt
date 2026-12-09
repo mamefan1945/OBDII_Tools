@@ -10,6 +10,47 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+
+/**
+ * RFC 4180-style CSV record reader. Handles quoted commas, doubled quotes,
+ * CR/LF inside quoted cells, and both LF and CRLF record separators.
+ */
+internal fun parseCsvRecords(raw: String): List<List<String>> {
+    val records = mutableListOf<List<String>>()
+    var record = mutableListOf<String>()
+    val field = StringBuilder()
+    var inQuotes = false
+    var index = 0
+    while (index < raw.length) {
+        val char = raw[index]
+        when {
+            char == '"' && inQuotes && index + 1 < raw.length && raw[index + 1] == '"' -> {
+                field.append('"')
+                index++
+            }
+            char == '"' -> inQuotes = !inQuotes
+            char == ',' && !inQuotes -> {
+                record.add(field.toString())
+                field.setLength(0)
+            }
+            (char == '\n' || char == '\r') && !inQuotes -> {
+                record.add(field.toString())
+                field.setLength(0)
+                records.add(record)
+                record = mutableListOf()
+                if (char == '\r' && index + 1 < raw.length && raw[index + 1] == '\n') index++
+            }
+            else -> field.append(char)
+        }
+        index++
+    }
+    if (field.isNotEmpty() || record.isNotEmpty()) {
+        record.add(field.toString())
+        records.add(record)
+    }
+    return records
+}
+
 data class SessionBackupOptions(
     val includeVehicleDetails: Boolean = true,
     val includeTripStatistics: Boolean = true,
@@ -236,10 +277,16 @@ object SessionBackup {
 
     // Backward compatibility with the per-session CSV files produced by earlier app versions.
     private fun parseLegacyCsv(raw: String): ImportedSessionBackup {
-        val lines = raw.lineSequence().filter { it.isNotBlank() }.toList()
-        require(lines.any { it.startsWith("# OBDII Tools Session Export") }) { "Select an OBDII Tools ZIP backup or a previously exported session CSV" }
-        val meta = lines.filter { it.startsWith("# ") && it.contains(',') }
-            .associate { it.removePrefix("# ").substringBefore(',') to it.substringAfter(',').trim().trim('"') }
+        val headerOffset = raw.indexOf("timestamp_ms,")
+        require(raw.contains("# OBDII Tools Session Export") && headerOffset >= 0) {
+            "Select an OBDII Tools ZIP backup or a previously exported session CSV"
+        }
+        val metadataLines = raw.substring(0, headerOffset).lineSequence()
+        val meta = metadataLines.filter { it.startsWith("# ") && it.contains(',') }
+            .associate { line ->
+                val fields = parseCsvRecords(line.removePrefix("# ")).firstOrNull().orEmpty()
+                fields.getOrElse(0) { "" } to fields.getOrElse(1) { "" }
+            }
         val start = meta["Start"] ?: error("CSV is missing its session start time")
         val sdf = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
         val startMs = sdf.parse(start)?.time ?: error("Invalid session start time")
@@ -247,12 +294,11 @@ object SessionBackup {
         val device = meta["Device"].orEmpty()
         val vehicle = meta["Vehicle"].orEmpty().split(' ', limit = 2)
         val sessionId = startMs
-        val headerIndex = lines.indexOfFirst { it.startsWith("timestamp_ms,") }
         val importedPoints = mutableListOf<SessionDataPoint>()
-        if (headerIndex >= 0) {
-            val headers = lines[headerIndex].split(',').mapIndexed { index, name -> name to index }.toMap()
-            lines.drop(headerIndex + 1).forEach { line ->
-                val c = line.split(',')
+        val csvRecords = parseCsvRecords(raw.substring(headerOffset))
+        if (csvRecords.isNotEmpty()) {
+            val headers = csvRecords.first().mapIndexed { index, name -> name to index }.toMap()
+            csvRecords.drop(1).forEach { c ->
                 fun cell(name: String): String? = headers[name]?.let(c::getOrNull)?.takeIf { it.isNotBlank() }
                 val ts = cell("timestamp_ms")?.toLongOrNull() ?: return@forEach
                 importedPoints += SessionDataPoint(

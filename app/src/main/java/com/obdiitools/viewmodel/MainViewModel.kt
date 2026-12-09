@@ -234,6 +234,8 @@ class MainViewModel @Inject constructor(
                 scanner.startBleScan().collect { device ->
                     _bleDevices.value = (_bleDevices.value + device).distinctBy { it.address }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _bleScanError.value = e.message
             } finally {

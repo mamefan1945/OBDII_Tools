@@ -154,6 +154,10 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
             sendRaw("02${pidByte}00")
             readResponseLines(timeoutMs = 1000)
                 .firstOrNull { it.uppercase().startsWith("42") } ?: ""
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: java.io.IOException) {
+            throw e
         } catch (e: Exception) {
             ""
         }

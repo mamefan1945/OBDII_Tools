@@ -1701,6 +1701,8 @@ class OBDRepository @Inject constructor(
                         detail = "ECU=7E1 DID=1E12 raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 lastMazdaGearFailureAtMs = now
                 recordMazdaDiagnosticEventThrottled(
@@ -1738,6 +1740,8 @@ class OBDRepository @Inject constructor(
                         detail = "ECU=7E1 DID=1E1C raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 lastMazdaTemperatureFailureAtMs = now
                 recordMazdaDiagnosticEventThrottled(
@@ -1792,6 +1796,8 @@ class OBDRepository @Inject constructor(
                             detail = "ECU=760 DID=$did raw=${raw.take(180)}; retryAfterMs=${MAZDA_FAILED_READ_RETRY_MS}"
                         )
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     lastMazdaWheelSpeedFailureAtMs[did] = now
                     recordMazdaDiagnosticEventThrottled(
@@ -2353,6 +2359,8 @@ class OBDRepository @Inject constructor(
                 _freezeFrames.value = emptyList()
                 true
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             false
         } finally {
