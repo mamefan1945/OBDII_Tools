@@ -161,55 +161,55 @@ object ELM327Protocol {
                     if (bytes.size < 2) null
                     else ((bytes[0] * 256) + bytes[1]) / 4
                 }
-                PID.SPEED -> extractBytes(cleaned, 1).firstOrNull()
+                PID.SPEED -> extractBytes(mode01Response, 1).firstOrNull()
                 PID.COOLANT_TEMP -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull() ?: return null
                     a - 40
                 }
                 PID.INTAKE_TEMP -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull() ?: return null
                     a - 40
                 }
                 PID.THROTTLE -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull()?.toFloat() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     (a * 100f) / 255f
                 }
                 PID.ENGINE_LOAD -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull()?.toFloat() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     (a * 100f) / 255f
                 }
                 PID.FUEL_LEVEL -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull()?.toFloat() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     (a * 100f) / 255f
                 }
                 PID.TIMING_ADV -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull()?.toFloat() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     (a / 2f) - 64f
                 }
                 PID.MAF -> {
-                    val bytes = extractBytes(cleaned, 2)
+                    val bytes = extractBytes(mode01Response, 2)
                     if (bytes.size < 2) null
                     else ((bytes[0] * 256) + bytes[1]) / 100f
                 }
                 PID.OIL_TEMP -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull() ?: return null
                     a - 40
                 }
                 PID.FUEL_PRESSURE -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull() ?: return null
                     a * 3
                 }
-                PID.BARO_PRESSURE -> extractBytes(cleaned, 1).firstOrNull()
+                PID.BARO_PRESSURE -> extractBytes(mode01Response, 1).firstOrNull()
                 PID.AMBIENT_TEMP -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull() ?: return null
                     a - 40
                 }
                 PID.STFT_BANK1, PID.STFT_BANK2, PID.LTFT_BANK1, PID.LTFT_BANK2 -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull()?.toFloat() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     (a - 128f) * 100f / 128f
                 }
                 PID.O2_B1S1, PID.O2_B1S2, PID.O2_B2S1, PID.O2_B2S2 -> {
-                    val a = extractBytes(cleaned, 1).firstOrNull()?.toFloat() ?: return null
+                    val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     a / 200f
                 }
                 PID.VOLTAGE -> {
