@@ -15,10 +15,13 @@ data class ReadinessStatus(
 }
 
 fun parseReadinessStatus(response: String): ReadinessStatus? {
-    val cleaned = response.replace(" ", "").uppercase().trim()
-    // Response to PID 0101: "4101AABBCCDD" where AA=MIL+count, BB-DD=monitor bits
-    if (cleaned.length < 12 || !cleaned.startsWith("41")) return null
-    val data = cleaned.substring(4, 12) // 4 data bytes
+    val cleaned = response.filterNot(Char::isWhitespace).uppercase()
+    // Require the exact positive response for PID 0101. Searching only for
+    // service 41 allowed an unrelated PID response to be decoded as readiness.
+    val responseStart = cleaned.indexOf("4101")
+    if (responseStart < 0 || cleaned.length < responseStart + 12) return null
+    // Response to PID 0101: 41 01 AA BB CC DD, where AA=MIL+count.
+    val data = cleaned.substring(responseStart + 4, responseStart + 12)
     val bytes = (0 until 4).map { i -> data.substring(i * 2, i * 2 + 2).toIntOrNull(16) ?: return null }
 
     val a = bytes[0]; val b = bytes[1]; val c = bytes[2]; val d = bytes[3]

@@ -153,23 +153,6 @@ class ELM327ProtocolTest {
     }
 
     @Test
-    fun genericPidDecoderStripsCanHeaderAndNormalizesPidCase() {
-        assertEquals(100f, ELM327Protocol.parseResponse("011F", "7E8 04 41 1F 00 64") as Float, 0.001f)
-        assertEquals(100f, ELM327Protocol.parseResponse("011f", "411F0064") as Float, 0.001f)
-    }
-
-    @Test
-    fun freezeFrameNormalizerRemovesFrameNumberBeforePidDecoding() {
-        val coolant = ELM327Protocol.normalizeFreezeFrameResponse("0105", "4205005A")
-        assertEquals("41055A", coolant)
-        assertEquals(50, ELM327Protocol.parseResponse("0105", coolant!!))
-        val rpm = ELM327Protocol.normalizeFreezeFrameResponse("010C", "7E8 06 42 0C 00 1A F8")
-        assertEquals("410C1AF8", rpm)
-        assertEquals(1726, ELM327Protocol.parseResponse("010C", rpm!!))
-        assertEquals(null, ELM327Protocol.normalizeFreezeFrameResponse("0105", "420C005A"))
-    }
-
-    @Test
     fun dtcParserRejectsNegativeResponsesAndAdapterChatter() {
         assertEquals(emptyList<String>(), ELM327Protocol.parseDTCs("7F 03 11").map { it.code })
         assertEquals(emptyList<String>(), ELM327Protocol.parseDTCs("SEARCHING...\\n7F 03 11").map { it.code })

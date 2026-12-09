@@ -2070,10 +2070,16 @@ class OBDRepository @Inject constructor(
                 SystemClock.elapsedRealtime() - lastFuelPidAdapterRecoveryAtMs >= 30_000L) {
                 lastFuelPidAdapterRecoveryAtMs = SystemClock.elapsedRealtime()
                 traceStage = "${stage}_AFTER_ADAPTER_RESTORE"
-                val restored = conn.restoreFunctionalObdAdapterState()
+                // Hold the serialized connection lock across the complete reset
+                // and retry so a concurrent TCM poll cannot interleave AT commands.
+                val (restored, retryLines) = conn.withTransaction {
+                    val restoreSucceeded = restoreFunctionalObdAdapterState()
+                    val retry = if (restoreSucceeded) queryLines(pid, timeoutMs) else emptyList()
+                    restoreSucceeded to retry
+                }
                 traceLines = traceLines + "adapter_restore_success=$restored"
                 if (restored) {
-                    lines = conn.queryLines(pid, timeoutMs)
+                    lines = retryLines
                     traceLines = traceLines + lines.map { "retry:$it" }
                     selected = ELM327Protocol.findPositiveMode01Response(pid, lines)
                 }
