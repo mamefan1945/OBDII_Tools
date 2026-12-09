@@ -412,23 +412,14 @@ class ELM327BleConnection(
 
     override suspend fun querySupportedPids(): Set<String> = withContext(Dispatchers.IO) {
         val supported = mutableSetOf<String>()
-        val groups = listOf("0100", "0120", "0140", "0160", "0180", "01A0", "01C0")
-        for (groupPid in groups) {
-            val prefix = "41" + groupPid.takeLast(2).uppercase()
-            val lines = queryLines(groupPid, 1200)
-            val cleaned = lines
-                .map { it.replace(" ", "").uppercase() }
-                .firstOrNull { it.startsWith(prefix) } ?: continue
-            if (cleaned.length < prefix.length + 8) continue
-            val bitmask = cleaned.substring(prefix.length, prefix.length + 8).toLongOrNull(16) ?: continue
-            val groupBase = groupPid.substring(2).toInt(16)
-            for (bit in 0..31) {
-                if ((bitmask and (1L shl (31 - bit))) != 0L) {
-                    val pidNum = groupBase + bit + 1
-                    supported.add("01%02X".format(pidNum))
-                }
-            }
-            if ((bitmask and 1L) == 0L) break
+        for (group in listOf("00", "20", "40", "60", "80", "A0", "C0", "E0")) {
+            val parsed = ELM327Protocol.parseSupportedPidGroup(
+                mode = "01",
+                group = group,
+                rawLines = queryLines("01$group", 1200),
+            ) ?: break
+            supported += parsed.pids
+            if (!parsed.hasNextGroup) break
         }
         supported
     }

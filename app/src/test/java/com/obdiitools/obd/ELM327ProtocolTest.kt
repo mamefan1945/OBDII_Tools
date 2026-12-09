@@ -63,6 +63,27 @@ class ELM327ProtocolTest {
     }
 
     @Test
+    fun supportedPidBitmapDoesNotTreatContinuationBitAsPid() {
+        val first = ELM327Protocol.parseSupportedPidGroup("01", "00", listOf("7E8 06 41 00 80 00 00 01"))
+        assertEquals(setOf("0101"), first?.pids)
+        assertEquals(true, first?.hasNextGroup)
+
+        val last = ELM327Protocol.parseSupportedPidGroup("01", "20", listOf("4120 00 00 00 01"))
+        assertEquals(emptySet<String>(), last?.pids)
+        assertEquals(true, last?.hasNextGroup)
+    }
+
+    @Test
+    fun supportedPidBitmapHandlesFrameIndexesAndMode09CountByte() {
+        val mode01 = ELM327Protocol.parseSupportedPidGroup("01", "20", listOf("0: 41 20 40 00 00 00"))
+        assertEquals(setOf("0122"), mode01?.pids)
+        assertEquals(false, mode01?.hasNextGroup)
+
+        val mode09 = ELM327Protocol.parseSupportedPidGroup("09", "00", listOf("49 00 01 80 00 00 00"), leadingBytesBeforeBitmask = 1)
+        assertEquals(setOf("0901"), mode09?.pids)
+    }
+
+    @Test
     fun fuelEconomyPidsAreStillPolledWhenOmittedFromSupportBitmap() {
         val requested = listOf(
             ELM327Protocol.PID.RPM,

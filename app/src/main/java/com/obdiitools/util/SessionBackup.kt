@@ -54,6 +54,15 @@ object SessionBackup {
             if (options.includeVehicleDetails) {
                 item.put("deviceName", s.deviceName).put("make", s.make)
                     .put("model", s.model).put("vin", s.vin ?: JSONObject.NULL)
+                    .put("deviceAddress", s.deviceAddress).put("transport", s.transport)
+                    .put("adapterAti", s.adapterAti).put("adapterDescription", s.adapterDescription)
+                    .put("adapterManufacturerData", s.adapterManufacturerData)
+                    .put("adapterManufacturer", s.adapterManufacturer)
+                    .put("adapterIdentificationEvidence", s.adapterIdentificationEvidence)
+                    .put("adapterServiceUUIDs", s.adapterServiceUUIDs)
+                    .put("adapterRssi", s.adapterRssi ?: JSONObject.NULL)
+                    .put("adapterModel", s.adapterModel)
+                    .put("adapterModelConfidence", s.adapterModelConfidence)
             }
             sessionArray.put(item)
             pointsBySession[s.id].orEmpty().forEach { p ->
@@ -66,7 +75,11 @@ object SessionBackup {
                         .put("throttlePercent", p.throttlePercent ?: JSONObject.NULL)
                         .put("engineLoadPercent", p.engineLoadPercent ?: JSONObject.NULL)
                         .put("mafGramsPerSec", p.mafGramsPerSec ?: JSONObject.NULL)
+                        .put("fuelLevelPercent", p.fuelLevelPercent ?: JSONObject.NULL)
                         .put("batteryVoltage", p.batteryVoltage ?: JSONObject.NULL)
+                        .put("ambientTempC", p.ambientTempC ?: JSONObject.NULL)
+                        .put("diagnosticEventType", p.diagnosticEventType ?: JSONObject.NULL)
+                        .put("diagnosticEventDetail", p.diagnosticEventDetail ?: JSONObject.NULL)
                         .put("cvtSpeedKph", p.cvtSpeedKph ?: JSONObject.NULL)
                         .put("cvtSpeedAuxByte6Raw", p.cvtSpeedAuxByte6Raw ?: JSONObject.NULL)
                         .put("cvtEngineRpm", p.cvtEngineRpm ?: JSONObject.NULL)
@@ -115,7 +128,7 @@ object SessionBackup {
             zip.write(json.toString().toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("README.txt"))
-            zip.write("OBDII Tools session backup. Restore it from Drive History > Restore Sessions.\\n".toByteArray())
+            zip.write("OBDII Tools session backup. Restore it from Drive History > Restore Sessions.\n".toByteArray())
             zip.closeEntry()
         }
     }
@@ -155,6 +168,17 @@ object SessionBackup {
                 deviceName = o.optString("deviceName"), make = o.optString("make"),
                 model = o.optString("model"), totalFuelLitres = o.nullableFloat("totalFuelLitres"),
                 vin = o.nullableString("vin"),
+                deviceAddress = o.optString("deviceAddress"),
+                transport = o.optString("transport", "unknown"),
+                adapterAti = o.optString("adapterAti"),
+                adapterDescription = o.optString("adapterDescription"),
+                adapterManufacturerData = o.optString("adapterManufacturerData"),
+                adapterManufacturer = o.optString("adapterManufacturer"),
+                adapterIdentificationEvidence = o.optString("adapterIdentificationEvidence"),
+                adapterServiceUUIDs = o.optString("adapterServiceUUIDs"),
+                adapterRssi = o.nullableInt("adapterRssi"),
+                adapterModel = o.optString("adapterModel"),
+                adapterModelConfidence = o.optString("adapterModelConfidence", "unknown"),
             )
         }
         val pointArray = root.optJSONArray("dataPoints") ?: JSONArray()
@@ -169,7 +193,11 @@ object SessionBackup {
                 throttlePercent = o.nullableFloat("throttlePercent"),
                 engineLoadPercent = o.nullableFloat("engineLoadPercent"),
                 mafGramsPerSec = o.nullableFloat("mafGramsPerSec"),
+                fuelLevelPercent = o.nullableFloat("fuelLevelPercent"),
                 batteryVoltage = o.nullableFloat("batteryVoltage"),
+                ambientTempC = o.nullableInt("ambientTempC"),
+                diagnosticEventType = o.nullableString("diagnosticEventType"),
+                diagnosticEventDetail = o.nullableString("diagnosticEventDetail"),
                 cvtSpeedKph = o.nullableInt("cvtSpeedKph"),
                 cvtSpeedAuxByte6Raw = o.nullableInt("cvtSpeedAuxByte6Raw"),
                 cvtEngineRpm = o.nullableInt("cvtEngineRpm"),

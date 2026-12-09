@@ -322,15 +322,9 @@ class OBDRepository @Inject constructor(
     suspend fun recoverAdapterStateForVin(): Boolean {
         val conn = connection ?: return false
         return conn.withTransaction {
+            // The shared restore routine validates each AT response and confirms
+            // a positive 4100 response. Do not retry VIN reads after partial restore.
             restoreFunctionalObdAdapterState()
-            val lines = queryLines("0100", 5000)
-            lines.any { line ->
-                val normalized = line.filterNot(Char::isWhitespace).uppercase()
-                normalized.startsWith("4100") || normalized.contains("NODATA") ||
-                    normalized.contains("NO DATA")
-            } && lines.any { line ->
-                line.filterNot(Char::isWhitespace).uppercase().startsWith("4100")
-            }
         }
     }
 
@@ -614,6 +608,13 @@ class OBDRepository @Inject constructor(
     ): com.obdiitools.obd.NissanCvt7DiscoveryResult? {
         val conn = connection ?: return null
         return conn.withTransaction {
+            var activeSessionAddress: String? = null
+            suspend fun closeActiveSession() {
+                if (activeSessionAddress != null) {
+                    runCatching { queryLines("1081", 1200) }
+                    activeSessionAddress = null
+                }
+            }
             try {
                 // Do not issue ATZ here: it can reset the Bluetooth radio on
                 // BLE ELM327 adapters. The connection initialization already
@@ -642,6 +643,7 @@ class OBDRepository @Inject constructor(
                         if (identityConfirmed) " [31036-4AT0C confirmed]" else " [part number not confirmed]")
                     onProgress(trace.takeLast(3).joinToString("\n"))
 
+                    activeSessionAddress = address
                     val session = queryLines("10C0", 1500)
                     trace.add("$address 10C0: ${summarizeDiagnosticResponse(session)}")
                     onProgress(trace.takeLast(3).joinToString("\n"))
@@ -664,6 +666,7 @@ class OBDRepository @Inject constructor(
                     if (tcmResponded) {
                         val sample = com.obdiitools.obd.NissanCvt7Protocol.parseLiveData(liveReply)
                         onProgress("Nissan CVT7 controller confirmed at $address; live response captured.")
+                        closeActiveSession()
                         return@withTransaction com.obdiitools.obd.NissanCvt7DiscoveryResult(
                             ecuAddress = address,
                             liveData = sample,
@@ -674,21 +677,15 @@ class OBDRepository @Inject constructor(
                     }
 
                     trace.add("$address: required positive TCM responses not received")
+                    closeActiveSession()
                     onProgress(trace.takeLast(8).joinToString("\n"))
                 }
                 onProgress("TCM NOT CONFIRMED\n" + trace.takeLast(28).joinToString("\n"))
                 null
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    // Restore the standard functional OBD-II adapter state.
-                    // The CVT transaction temporarily selects ISO 15765-4 CAN 11-bit
-                    // (ATSP6) and a physical TCM header. Restore the standard protocol
-                    // and functional header before releasing the serialized transaction.
-                    runCatching { query("ATSH 7DF", 400) }
-                    runCatching { query("ATSP0", 600) }
-                    runCatching { query("ATCAF1", 300) }
-                    runCatching { query("ATH0", 300) }
-                    runCatching { query("ATS0", 300) }
+                    closeActiveSession()
+                    runCatching { restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -767,6 +764,7 @@ class OBDRepository @Inject constructor(
         return conn.withTransaction {
             val tx = this
             val report = StringBuilder()
+            var sessionAttempted = false
             try {
                 // Do not reset the adapter while its Bluetooth link is active.
                 // Some BLE ELM327 adapters reset their radio when ATZ is issued.
@@ -779,6 +777,7 @@ class OBDRepository @Inject constructor(
                 tx.query("ATSP6", 600)
                 tx.query("ATCAF1", 300)
                 tx.query("ATSH ${ecuAddress.uppercase()}", 400)
+                sessionAttempted = true
                 val session = tx.queryLines("10C0", 1500)
                 report.append("NISSAN CVT7 RAW CAPTURE — ECU ${ecuAddress.uppercase()}\n")
                 report.append("Session 10C0: ").append(session.joinToString(" | ")).append("\n")
@@ -817,8 +816,8 @@ class OBDRepository @Inject constructor(
                 report.toString()
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.query("ATSH 7DF", 400) }
-                    runCatching { tx.query("ATSP0", 600) }
+                    if (sessionAttempted) runCatching { tx.queryLines("1081", 1200) }
+                    runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -836,6 +835,7 @@ class OBDRepository @Inject constructor(
             var sessionResponse = emptyList<String>()
             var statusResponse = emptyList<String>()
             var response = emptyList<String>()
+            var sessionAttempted = false
             try {
                 query("ATE0", 300)
                 query("ATAL", 300)
@@ -861,6 +861,7 @@ class OBDRepository @Inject constructor(
                 // request the complete multi-frame 2101 live-data block.
                 // 17FF00 is intentionally omitted: prior Sentra captures showed
                 // NRC 11, so it is not a required/accepted request on this TCM.
+                sessionAttempted = true
                 sessionResponse = queryLines("10C0", 1500)
                 statusResponse = queryLines("2103", 1800)
                 response = queryLines("2101", 8000)
@@ -887,6 +888,7 @@ class OBDRepository @Inject constructor(
                 )
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
+                    if (sessionAttempted) runCatching { queryLines("1081", 1200) }
                     runCatching { restoreFunctionalObdAdapterState() }
                 }
             }
@@ -904,6 +906,7 @@ class OBDRepository @Inject constructor(
         if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$"))) return null
         val conn = connection ?: return null
         return conn.withTransaction {
+            var sessionAttempted = false
             try {
                 query("ATE0", 300)
                 query("ATAL", 300)
@@ -914,6 +917,7 @@ class OBDRepository @Inject constructor(
                 query("ATSP6", 600)
                 query("ATCAF1", 300)
                 query("ATSH ${ecuAddress.uppercase()}", 400)
+                sessionAttempted = true
                 val session = queryLines("10C0", 1500)
                 if (!com.obdiitools.obd.NissanCvt7Protocol.hasPositiveResponse(session, "50C0")) {
                     return@withTransaction null
@@ -922,11 +926,8 @@ class OBDRepository @Inject constructor(
                 com.obdiitools.obd.NissanCvt7Protocol.parseCvtDeteriorationResponse(response)
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { query("ATSH 7DF", 400) }
-                    runCatching { query("ATSP0", 600) }
-                    runCatching { query("ATCAF1", 300) }
-                    runCatching { query("ATH0", 300) }
-                    runCatching { query("ATS0", 300) }
+                    if (sessionAttempted) runCatching { queryLines("1081", 1200) }
+                    runCatching { restoreFunctionalObdAdapterState() }
                 }
             }
         }
@@ -998,7 +999,6 @@ class OBDRepository @Inject constructor(
         val modeVal = normalizedMode.toIntOrNull(16) ?: return emptySet()
         if (!ecuAddress.uppercase().matches(Regex("^[0-9A-F]{3}$")) ||
             !normalizedMode.matches(Regex("^[0-9A-F]{2}$")) || modeVal !in 1..0x0A) return emptySet()
-        val responsePrefix = "%02X".format(modeVal + 0x40)
         return withContext(Dispatchers.IO) {
             conn.withTransaction {
                 val tx = this
@@ -1006,21 +1006,15 @@ class OBDRepository @Inject constructor(
                 try {
                     tx.query("ATSH $ecuAddress", 400)
                     delay(150)
-                    for (group in listOf("00", "20", "40", "60", "80", "A0", "C0")) {
-                        val header = "$responsePrefix$group"
-                        val lines = tx.queryLines("$normalizedMode$group", 1200)
-                        val cleaned = lines.map { it.replace(" ", "").uppercase() }
-                            .firstOrNull { it.startsWith(header) } ?: continue
-                        val bitmaskAt = header.length + if (modeVal == 9) 2 else 0
-                        if (cleaned.length < bitmaskAt + 8) continue
-                        val bitmask = cleaned.substring(bitmaskAt, bitmaskAt + 8).toLongOrNull(16) ?: continue
-                        val base = group.toInt(16)
-                        for (bit in 0..31) {
-                            if ((bitmask and (1L shl (31 - bit))) != 0L) {
-                                supported.add("$normalizedMode%02X".format(base + bit + 1))
-                            }
-                        }
-                        if ((bitmask and 1L) == 0L) break
+                    for (group in listOf("00", "20", "40", "60", "80", "A0", "C0", "E0")) {
+                        val parsed = ELM327Protocol.parseSupportedPidGroup(
+                            mode = normalizedMode,
+                            group = group,
+                            rawLines = tx.queryLines("$normalizedMode$group", 1200),
+                            leadingBytesBeforeBitmask = if (modeVal == 9) 1 else 0,
+                        ) ?: break
+                        supported += parsed.pids
+                        if (!parsed.hasNextGroup) break
                     }
                 } finally {
                     // This operation changes only the request header; restore it
@@ -1052,15 +1046,9 @@ class OBDRepository @Inject constructor(
                     val raw: String
                     try {
                         rawLines = queryLines(command, 1200)
-                        // Match query()'s existing first-useful-line behavior so
-                        // this remains a diagnostic-only change to the probe.
-                        raw = rawLines.firstOrNull { line ->
-                            val normalized = line.filterNot { it.isWhitespace() }.uppercase()
-                            normalized.isNotEmpty() &&
-                                !normalized.startsWith("SEARCHING") &&
-                                !normalized.startsWith("BUSINIT") &&
-                                normalized != "OK"
-                        } ?: ""
+                        // Require the exact positive service/PID response. A leading
+                        // NODATA or unrelated ECU response must not mask a later match.
+                        raw = ELM327Protocol.findPositiveMode01Response(command, rawLines) ?: ""
                     } catch (e: Exception) {
                         if (diagnosticLabel != null) {
                             recordFuelProbeDiagnostic(

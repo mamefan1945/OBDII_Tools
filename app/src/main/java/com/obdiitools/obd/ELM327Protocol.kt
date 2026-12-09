@@ -74,6 +74,45 @@ object ELM327Protocol {
         return requestedPids.filter { it in supportedPids || it in alwaysProbe }
     }
 
+    data class SupportedPidGroup(val pids: Set<String>, val hasNextGroup: Boolean)
+
+    /**
+     * Decode one SAE Mode 01/09 supported-parameter bitmask.
+     * The least-significant bit is a continuation flag, not a PID. Bits 31..1
+     * map to the next 31 PID numbers. CAN headers and ELM frame indexes may
+     * precede the positive response, so locate the exact service/group prefix.
+     */
+    fun parseSupportedPidGroup(
+        mode: String,
+        group: String,
+        rawLines: List<String>,
+        leadingBytesBeforeBitmask: Int = 0,
+    ): SupportedPidGroup? {
+        val modeValue = mode.toIntOrNull(16) ?: return null
+        if (modeValue !in 1..0x0A || !mode.matches(Regex("(?i)^[0-9A-F]{2}$")) ||
+            !group.matches(Regex("(?i)^[0-9A-F]{2}$")) || leadingBytesBeforeBitmask < 0) return null
+        val prefix = "%02X".format(modeValue + 0x40) + group.uppercase()
+        val payload = rawLines.firstNotNullOfOrNull { raw ->
+            val compact = raw.replace(Regex("(?i)^[0-9A-F]:"), "")
+                .filterNot(Char::isWhitespace).uppercase()
+            val start = compact.indexOf(prefix)
+            if (start < 0) null else compact.substring(start + prefix.length)
+        } ?: return null
+        val bitmaskStart = leadingBytesBeforeBitmask * 2
+        if (payload.length < bitmaskStart + 8) return null
+        val bitmask = payload.substring(bitmaskStart, bitmaskStart + 8).toLongOrNull(16) ?: return null
+        val base = group.toInt(16)
+        val supported = buildSet {
+            for (bit in 0..30) {
+                if ((bitmask and (1L shl (31 - bit))) != 0L) {
+                    val pidNumber = base + bit + 1
+                    if (pidNumber <= 0xFF) add("$mode" + "%02X".format(pidNumber))
+                }
+            }
+        }
+        return SupportedPidGroup(supported, (bitmask and 1L) != 0L)
+    }
+
     fun buildMultiPidCommand(pids: List<String>): String =
         "01 " + pids.joinToString(" ") { it.takeLast(2) }
 
