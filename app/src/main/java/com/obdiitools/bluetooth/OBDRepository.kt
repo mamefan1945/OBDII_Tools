@@ -759,7 +759,15 @@ class OBDRepository @Inject constructor(
             }
             if (responseLines.none { it.trim().equals("OK", ignoreCase = true) }) {
                 val response = responseLines.joinToString(" | ").ifBlank { "<empty>" }
-                failures += "$command=${response.take(80)}"
+                // Some ELM-compatible BLE adapters reject bare ATCRA with '?'
+                // even though their receive filter is already clear. Treat only
+                // that explicit unsupported-command response as optional; an
+                // empty response/timeout must still fail restoration.
+                val explicitlyUnsupportedOptionalCommand =
+                    command == "ATCRA" && responseLines.any { it.trim() == "?" }
+                if (!explicitlyUnsupportedOptionalCommand) {
+                    failures += "$command=${response.take(80)}"
+                }
             }
         }
 
