@@ -29,6 +29,15 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
+internal fun shouldAbortBleInitialization(required: Boolean, response: List<String>): Boolean {
+    val rejected = response.any { line ->
+        val normalized = line.trim().uppercase()
+        normalized == "?" || normalized.contains("ERROR") ||
+            normalized.contains("UNABLE TO CONNECT")
+    }
+    return required && (rejected || response.isEmpty())
+}
+
 @SuppressLint("MissingPermission")
 class ELM327BleConnection(
     private val context: Context,
@@ -84,21 +93,23 @@ class ELM327BleConnection(
         // ATZ is deliberately absent: on HM-10/CC2541 adapters ATZ resets the ELM327 MCU
         // which can also reset the BLE radio, dropping the GATT connection.
         // We rely on ATE0 etc. to put the chip into a known state without a full reset.
+        private data class InitCommand(val command: String, val required: Boolean)
+
         private val BLE_INIT_COMMANDS = listOf(
-            "ATE0",   // Echo off
-            "ATL0",   // Linefeeds off
-            "ATS0",   // Spaces off
-            "ATH0",   // Headers off
-            "ATAT2",  // Adaptive timing mode 2 — more lenient for BLE latency
+            InitCommand("ATE0", true),    // Echo off
+            InitCommand("ATL0", true),    // Linefeeds off
+            InitCommand("ATS0", true),    // Spaces off
+            InitCommand("ATH0", true),    // Headers off
+            InitCommand("ATAT2", false),  // Optional adaptive timing mode 2
             // BLE deliberately skips ATZ, so explicitly clear every state that
             // a previous interrupted diagnostic operation could have left behind.
-            "ATCRA",  // Clear receive-address filter
-            "ATFCSM0",// Disable manual flow control
-            "ATNL",   // Normal-length OBD messages
-            "ATSH 7DF",// Functional OBD request header
-            "ATCAF1", // Automatic CAN formatting
-            "ATST32", // Known response timeout
-            "ATSP0",  // Auto select OBD protocol
+            InitCommand("ATCRA", true),   // Clear receive-address filter
+            InitCommand("ATFCSM0", false),// Optional: disable manual flow control
+            InitCommand("ATNL", false),   // Optional normal-length message mode
+            InitCommand("ATSH 7DF", true),// Functional OBD request header
+            InitCommand("ATCAF1", true),  // Automatic CAN formatting
+            InitCommand("ATST32", false), // Optional response timeout
+            InitCommand("ATSP0", true),   // Auto select OBD protocol
         )
     }
 
@@ -318,17 +329,23 @@ class ELM327BleConnection(
         // Configure the ELM327 — ATZ is intentionally skipped (see BLE_INIT_COMMANDS).
         // Reject explicit adapter errors rather than silently proceeding with an
         // unknown configuration; retain each reply in logcat for diagnosis.
-        for (cmd in BLE_INIT_COMMANDS) {
+        for (initCommand in BLE_INIT_COMMANDS) {
+            val cmd = initCommand.command
             sendRaw(cmd)
             val response = readResponseLines(1800)
             AppLogger.d(TAG, "BLE init $cmd -> $response")
-            if (response.any { line ->
-                    val normalized = line.trim().uppercase()
-                    normalized == "?" || normalized.contains("ERROR") ||
-                        normalized.contains("UNABLE TO CONNECT")
-                }) {
-                AppLogger.e(TAG, "BLE adapter rejected initialization command $cmd: $response")
+            val rejected = response.any { line ->
+                val normalized = line.trim().uppercase()
+                normalized == "?" || normalized.contains("ERROR") ||
+                    normalized.contains("UNABLE TO CONNECT")
+            }
+            if (shouldAbortBleInitialization(initCommand.required, response)) {
+                val reason = if (rejected) "adapter rejected command" else "no adapter response"
+                AppLogger.e(TAG, "BLE initialization failed: $reason for $cmd; response=$response")
                 return false
+            }
+            if (!initCommand.required && (rejected || response.isEmpty())) {
+                AppLogger.w(TAG, "BLE adapter does not support optional setup command $cmd; continuing. response=$response")
             }
         }
 
