@@ -389,7 +389,7 @@ private suspend fun fetchSpeedLimitKph(lat: Double, lon: Double): Float? = withC
         val connectionRefs = OVERPASS_ENDPOINTS.map {
             java.util.concurrent.atomic.AtomicReference<HttpURLConnection?>(null)
         }
-        val completedResults = Channel<Float?>(OVERPASS_ENDPOINTS.size)
+        val results = kotlinx.coroutines.channels.Channel<Float?>(kotlinx.coroutines.channels.Channel.UNLIMITED)
         val jobs = OVERPASS_ENDPOINTS.mapIndexed { index, endpoint ->
             async {
                 var conn: HttpURLConnection? = null
@@ -430,22 +430,20 @@ private suspend fun fetchSpeedLimitKph(lat: Double, lon: Double): Float? = withC
                         connectionRefs[index].compareAndSet(opened, null)
                     }
                 }
-                completedResults.send(result)
+                results.send(result)
             }
         }
 
         try {
             repeat(jobs.size) {
-                val result = completedResults.receive()
+                val result = results.receive()
                 if (result != null) return@coroutineScope result
             }
             null
         } finally {
             jobs.forEach { it.cancel() }
-            completedResults.cancel()
-            // Abort outstanding blocking reads as soon as a mirror wins or the
-            // caller leaves the map screen.
             connectionRefs.forEach { it.getAndSet(null)?.disconnect() }
+            results.close()
         }
     }
 }
