@@ -291,8 +291,12 @@ class OBDRepository @Inject constructor(
     private val connectMutex = Mutex()
     private val notifId = AtomicInteger(2000)
 
-    @Volatile private var pollingPaused = false
     private val pollingPauseCount = AtomicInteger(0)
+    // Derive pause state from the atomic count. Maintaining a separate volatile
+    // Boolean allows concurrent pause/resume calls to leave it true even when
+    // the count has returned to zero, silently disabling live OBD polling.
+    private val pollingPaused: Boolean
+        get() = pollingPauseCount.get() > 0
     @Volatile private var pollCycleCount = 0
     private var slowPidCursor = 0
     private var lastAmbientTempDiagnosticAtMs = 0L
@@ -310,12 +314,10 @@ class OBDRepository @Inject constructor(
     /** Reference-counted pause ownership prevents overlapping screens from resuming one another. */
     fun pausePolling() {
         pollingPauseCount.incrementAndGet()
-        pollingPaused = true
     }
 
     fun resumePolling() {
-        val remaining = pollingPauseCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
-        pollingPaused = remaining > 0
+        pollingPauseCount.updateAndGet { count -> (count - 1).coerceAtLeast(0) }
     }
 
     suspend fun queryRaw(command: String): String =
