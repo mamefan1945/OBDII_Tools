@@ -21,6 +21,11 @@ class VinRepository @Inject constructor(
     private var lastVinSource: String = "Unknown"
     private val mutex = Mutex()
 
+    private companion object {
+        const val VIN_READ_ATTEMPTS = 3
+        val VIN_RETRY_DELAYS_MS = longArrayOf(350L, 700L)
+    }
+
     suspend fun fetchAndDecodeVin(ecuAddress: String = "7E0"): VinInfo? {
         cached?.let { return it }
         return mutex.withLock {
@@ -39,14 +44,35 @@ class VinRepository @Inject constructor(
     }
 
     private suspend fun fetchVinString(ecuAddress: String): String? {
-        val firstAttempt = fetchVinStringOnce(ecuAddress)
-        if (firstAttempt != null) return firstAttempt
+        // VIN reads are especially vulnerable to a transient empty/partial reply
+        // immediately after BLE connects. Do not turn one missed multi-frame
+        // exchange (or one failed adapter-state verification) into a permanent
+        // "no VIN" result for this connection.
+        for (attempt in 0 until VIN_READ_ATTEMPTS) {
+            try {
+                fetchVinStringOnce(ecuAddress)?.let { return it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Try the alternate VIN service on the next attempt.
+            }
 
-        // The adapter can remain GATT-connected while retaining a stale receive
-        // filter or manual flow-control setting. Recover the functional OBD state
-        // and retry both VIN services once before reporting that VIN is unavailable.
-        if (!obdRepository.recoverAdapterStateForVin()) return null
-        return fetchVinStringOnce(ecuAddress)
+            if (attempt < VIN_READ_ATTEMPTS - 1) {
+                delay(VIN_RETRY_DELAYS_MS[attempt])
+                // Recovery is best-effort. Some compatible adapters reject or
+                // time out one restore command even though a subsequent VIN
+                // request can succeed; never let a failed verification suppress
+                // the bounded retry itself.
+                try {
+                    obdRepository.recoverAdapterStateForVin()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Continue with the next bounded read attempt.
+                }
+            }
+        }
+        return null
     }
 
     private suspend fun fetchVinStringOnce(ecuAddress: String): String? {
