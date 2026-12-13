@@ -16,6 +16,7 @@ import javax.inject.Singleton
 @Singleton
 class VinRepository @Inject constructor(
     private val obdRepository: OBDRepository,
+    private val sessionRepository: SessionRepository,
 ) {
     @Volatile private var cached: VinInfo? = null
     private var lastVinSource: String = "Unknown"
@@ -33,8 +34,19 @@ class VinRepository @Inject constructor(
             obdRepository.pausePolling()
             try {
                 delay(150)  // let any in-flight poll complete before we take the serial port
-                val vin = fetchVinString(ecuAddress) ?: return@withLock null
-                val info = (decodeViaNhtsa(vin) ?: VinInfo(vin = vin)).copy(source = lastVinSource)
+                recordVinEvent("VIN_READ_STARTED", "ecu=0x$ecuAddress; attempts=$VIN_READ_ATTEMPTS")
+                val vin = fetchVinString(ecuAddress)
+                if (vin == null) {
+                    recordVinEvent("VIN_READ_FAILED", "all $VIN_READ_ATTEMPTS attempts failed; no valid VIN from Mode 09 or UDS")
+                    return@withLock null
+                }
+                recordVinEvent("VIN_READ_SUCCEEDED", "source=$lastVinSource; vin=$vin")
+                val decoded = decodeViaNhtsa(vin)
+                val info = (decoded ?: VinInfo(vin = vin)).copy(source = lastVinSource)
+                recordVinEvent(
+                    if (decoded != null && decoded.make.isNotBlank() && decoded.model.isNotBlank()) "VIN_DECODE_SUCCEEDED" else "VIN_DECODE_INCOMPLETE",
+                    "vin=$vin; make=\${info.make}; model=\${info.model}; year=\${info.year}; decoder=NHTSA VPIC" + if (decoded == null) "; fallback=VIN only" else ""
+                )
                 cached = info
                 info
             } finally {
@@ -85,21 +97,44 @@ class VinRepository @Inject constructor(
             return mode09Vin
         }
 
-        val udsResponse = obdRepository.queryUds(ecuAddress, "F190")
-        if (udsResponse.isSuccess) {
-            val udsVin = parseVinFromHex(udsResponse.dataHex)
-            if (udsVin != null) lastVinSource = "UDS DID F190 at 0x$ecuAddress"
-            return udsVin
+        val udsResponse = try {
+            obdRepository.queryUds(ecuAddress, "F190")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            recordVinEvent("VIN_UDS_ERROR", "request=22F190; ecu=0x$ecuAddress; error=" + (error.message ?: error.javaClass.simpleName))
+            throw error
         }
-        return null
+        val udsVin = if (udsResponse.isSuccess) parseVinFromHex(udsResponse.dataHex) else null
+        if (udsVin != null) lastVinSource = "UDS DID F190 at 0x$ecuAddress"
+        recordVinEvent(
+            if (udsVin != null) "VIN_UDS_SUCCEEDED" else "VIN_UDS_NO_VALID_VIN",
+            "request=22F190; ecu=0x$ecuAddress; success=" + udsResponse.isSuccess +
+                "; dataHex=" + udsResponse.dataHex + "; parsedVin=" + (udsVin ?: "none")
+        )
+        return udsVin
     }
 
     private suspend fun fetchMode09Vin(): String? {
         // Mode 09 VIN is a multi-frame ISO-TP exchange; allow 5 s for the ELM327 to
         // finish protocol detection, reassemble the frames, and return the full response.
-        val lines = obdRepository.queryRawLines("0902", timeoutMs = 5000, allowLongMessages = true)
+        val lines = try {
+            obdRepository.queryRawLines("0902", timeoutMs = 5000, allowLongMessages = true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            recordVinEvent("VIN_MODE09_ERROR", "request=0902; error=" + (error.message ?: error.javaClass.simpleName))
+            throw error
+        }
         val result = parseMode09Lines(lines)
-        return extractVinFromHexStream(result.allHex)
+        val vin = extractVinFromHexStream(result.allHex)
+        recordVinEvent(
+            if (vin != null) "VIN_MODE09_SUCCEEDED" else "VIN_MODE09_NO_VALID_VIN",
+            "request=0902; frames=" + lines.size + "; frameFormat=" + result.isFrameFormat +
+                "; filteredHex=" + result.allHex + "; parsedVin=" + (vin ?: "none") +
+                "; raw=" + lines.joinToString(" | ")
+        )
+        return vin
     }
 
     private data class Mode09Result(val allHex: String, val isFrameFormat: Boolean)
@@ -142,6 +177,16 @@ class VinRepository @Inject constructor(
             }
         }
         return vinChars.takeIf { it.matches(Regex("^[A-HJ-NPR-Z0-9]{17}$")) }
+    }
+
+    private suspend fun recordVinEvent(type: String, detail: String) {
+        try {
+            sessionRepository.recordDiagnosticEvent(type, detail)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Diagnostics persistence must never prevent VIN acquisition.
+        }
     }
 
     fun clearCache() { cached = null; lastVinSource = "Unknown" }
