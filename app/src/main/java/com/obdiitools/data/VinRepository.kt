@@ -45,7 +45,7 @@ class VinRepository @Inject constructor(
                 val info = (decoded ?: VinInfo(vin = vin)).copy(source = lastVinSource)
                 recordVinEvent(
                     if (decoded != null && decoded.make.isNotBlank() && decoded.model.isNotBlank()) "VIN_DECODE_SUCCEEDED" else "VIN_DECODE_INCOMPLETE",
-                    "vin=$vin; make=\${info.make}; model=\${info.model}; year=\${info.year}; decoder=NHTSA VPIC" + if (decoded == null) "; fallback=VIN only" else ""
+                    "vin=$vin; make=${info.make}; model=${info.model}; year=${info.year}; decoder=NHTSA VPIC" + if (decoded == null) "; fallback=VIN only" else ""
                 )
                 cached = info
                 info
