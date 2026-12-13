@@ -1395,7 +1395,7 @@ class OBDRepository @Inject constructor(
         pollCycleCount = 0
         lastAdaptivePollAtMs.clear()
         multiPidCapable = null
-        pollingPaused = pollingPauseCount.get() > 0  // outstanding operations retain their pause ownership
+        // Pause ownership is reference-counted; disconnect must not overwrite it.
         connection?.close()
         connection = null
         activeDeviceAddress = null
