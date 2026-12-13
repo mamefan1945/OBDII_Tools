@@ -131,9 +131,9 @@ class VinRepository @Inject constructor(
         recordVinEvent(
             if (vin != null) "VIN_MODE09_SUCCEEDED" else "VIN_MODE09_NO_VALID_VIN",
             "request=0902; frames=" + lines.size + "; frameFormat=" + result.isFrameFormat +
-                "; filteredHex=" + result.allHex + "; parsedVin=" + (vin ?: "none") +
-                "; raw=" + lines.joinToString(" | ")
+                "; filteredHex=" + result.allHex + "; parsedVin=" + (vin ?: "none")
         )
+        recordVinPayload("VIN_MODE09_RAW", "request=0902; frameCount=" + lines.size, lines.joinToString(" | "))
         return vin
     }
 
@@ -177,6 +177,16 @@ class VinRepository @Inject constructor(
             }
         }
         return vinChars.takeIf { it.matches(Regex("^[A-HJ-NPR-Z0-9]{17}$")) }
+    }
+
+    private suspend fun recordVinPayload(type: String, prefix: String, payload: String) {
+        try {
+            sessionRepository.recordDiagnosticPayload(type, prefix, payload)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Diagnostics persistence must never prevent VIN acquisition.
+        }
     }
 
     private suspend fun recordVinEvent(type: String, detail: String) {
@@ -288,7 +298,11 @@ class VinRepository @Inject constructor(
             try {
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
-                if (conn.responseCode != 200) return@withContext null
+                val status = conn.responseCode
+                if (status != 200) {
+                    recordVinEvent("VIN_DECODE_HTTP_ERROR", "decoder=NHTSA VPIC; httpStatus=$status; vin=$vin")
+                    return@withContext null
+                }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
                 val results = JSONObject(body).getJSONArray("Results")
                 fun field(variable: String): String {
@@ -314,6 +328,7 @@ class VinRepository @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
+            recordVinEvent("VIN_DECODE_ERROR", "decoder=NHTSA VPIC; vin=$vin; error=" + (e.message ?: e.javaClass.simpleName))
             null
         }
     }
