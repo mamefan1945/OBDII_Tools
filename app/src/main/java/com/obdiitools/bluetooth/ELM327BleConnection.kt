@@ -662,12 +662,30 @@ class ELM327BleConnection(
      * before sending another command. Never discard an unfinished response as ordinary noise.
      */
     private fun prepareForCommand() {
-        if (responseDesynchronized) {
-            AppLogger.w(TAG, "ELM response stream desynchronized; waiting for previous prompt; state=$adapterCommandState")
-            readResponseLines(1800)
-            AppLogger.i(TAG, "ELM response stream synchronized; state=$adapterCommandState")
-        } else {
+        if (!responseDesynchronized) {
             drainRxChannel()
+            return
+        }
+
+        AppLogger.w(TAG, "ELM response stream desynchronized; waiting for previous prompt; state=$adapterCommandState")
+        try {
+            // The original response may simply have been delayed. Consume it if its
+            // prompt arrives before sending another command.
+            readResponseLines(1800)
+            AppLogger.i(TAG, "Previous ELM response completed; state=$adapterCommandState")
+            return
+        } catch (drainError: java.io.IOException) {
+            // A timed-out ECU response often never produces a prompt. A bare CR
+            // terminates the unfinished command and asks the ELM for a fresh prompt.
+            // Do this before the next command or stale bytes can poison every request.
+            AppLogger.w(TAG, "Previous ELM response did not complete; attempting command-mode recovery: ${drainError.message}")
+            if (!recoverCommandMode()) {
+                throw java.io.IOException(
+                    "ELM command stream remains desynchronized; command-mode recovery failed; $transportStatusDescription",
+                    drainError,
+                )
+            }
+            AppLogger.i(TAG, "ELM command mode recovered; state=$adapterCommandState")
         }
     }
 
