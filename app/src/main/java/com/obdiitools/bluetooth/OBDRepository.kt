@@ -327,6 +327,7 @@ class OBDRepository @Inject constructor(
         command: String,
         timeoutMs: Long = 1000,
         allowLongMessages: Boolean = false,
+        throwOnIoError: Boolean = false,
     ): List<String> {
         val conn = connection ?: return emptyList()
         return try {
@@ -342,7 +343,8 @@ class OBDRepository @Inject constructor(
                     }
                 }
             }
-        } catch (_: java.io.IOException) {
+        } catch (error: java.io.IOException) {
+            if (throwOnIoError) throw error
             emptyList()
         }
     }
