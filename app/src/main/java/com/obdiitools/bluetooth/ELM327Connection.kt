@@ -287,10 +287,18 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         throw e
     }
 
-    /** Finish a timed-out response before issuing another command. */
-    private fun prepareForCommand() {
-        if (responseDesynchronized) {
+    /** Finish a timed-out response or explicitly recover the ELM prompt before issuing another command. */
+    private suspend fun prepareForCommand() {
+        if (!responseDesynchronized) return
+        try {
             readResponseLines(1800)
+        } catch (drainError: java.io.IOException) {
+            if (!recoverCommandMode()) {
+                throw java.io.IOException(
+                    "ELM command stream remains desynchronized; command-mode recovery failed",
+                    drainError,
+                )
+            }
         }
     }
 
