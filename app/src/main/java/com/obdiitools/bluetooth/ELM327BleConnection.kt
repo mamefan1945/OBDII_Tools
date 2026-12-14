@@ -558,7 +558,7 @@ class ELM327BleConnection(
         }
     }
 
-    private fun readMonitorAtCommand(command: String): String {
+    private suspend fun readMonitorAtCommand(command: String): String {
         prepareForCommand()
         sendRaw(command)
         val response = readResponseLines(1200)
@@ -661,7 +661,7 @@ class ELM327BleConnection(
      * If a previous request timed out before the ELM prompt, finish consuming that response
      * before sending another command. Never discard an unfinished response as ordinary noise.
      */
-    private fun prepareForCommand() {
+    private suspend fun prepareForCommand() {
         if (!responseDesynchronized) {
             drainRxChannel()
             return
