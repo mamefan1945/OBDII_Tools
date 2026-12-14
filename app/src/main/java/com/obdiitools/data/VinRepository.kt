@@ -207,7 +207,7 @@ class VinRepository @Inject constructor(
         try {
             delay(150)
             // ── Mode 09 PID 02 ───────────────────────────────────────────────
-            val rawLines = obdRepository.queryRawLines("0902", timeoutMs = 5000, allowLongMessages = true, throwOnIoError = true)
+            val rawLines = obdRepository.queryRawLines("0902", timeoutMs = 5000, allowLongMessages = true)
             val mode09Result = parseMode09Lines(rawLines)
             diag = diag.copy(
                 mode09RawLines    = rawLines,
