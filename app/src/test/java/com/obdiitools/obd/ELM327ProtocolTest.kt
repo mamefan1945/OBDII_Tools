@@ -63,6 +63,12 @@ class ELM327ProtocolTest {
     }
 
     @Test
+    fun receiveAddressFilterCanBeRestoredExplicitlyWhenBareClearIsUnsupported() {
+        assertEquals("ATCRA 7E8", ELM327Protocol.receiveAddressFilterCommand("7e8"))
+        assertEquals("ATCRA", ELM327Protocol.receiveAddressFilterCommand(null))
+    }
+
+    @Test
     fun adapterInitializationRestoresFunctionalObdStateWithoutRequiringAtzForBle() {
         assertEquals(true, ELM327Protocol.INIT_COMMANDS.containsAll(
             listOf("ATCRA", "ATFCSM0", "ATNL", "ATSH 7DF", "ATCAF1", "ATSP0")
