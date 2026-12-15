@@ -9,6 +9,7 @@ interface OBDConnection {
     /** Human-readable transport state, including the last native disconnect reason when available. */
     val transportStatusDescription: String get() = if (isConnected) "connected" else "disconnected"
 
+    val initializationFailureDescription: String? get() = null
     val isConnected: Boolean
     val lastByteReceivedMs: Long
     fun resetActivityTimer()
