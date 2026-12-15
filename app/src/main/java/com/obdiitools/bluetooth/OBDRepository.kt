@@ -1225,7 +1225,15 @@ class OBDRepository @Inject constructor(
 
                     val conn: OBDConnection = SerializedOBDConnection(
                         if (deviceInfo.isBle) {
-                            ELM327BleConnection(context, device)
+                            ELM327BleConnection(context, device) { detail ->
+                                val expectedSessionId = activeSessionId ?: return@ELM327BleConnection
+                                scope.launch {
+                                    sessionRepository.recordDiagnosticEvent(
+                                        "BLE_GATT_LINK_STATE", detail,
+                                        expectedSessionId = expectedSessionId,
+                                    )
+                                }
+                            }
                         } else {
                             val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
                             try {
