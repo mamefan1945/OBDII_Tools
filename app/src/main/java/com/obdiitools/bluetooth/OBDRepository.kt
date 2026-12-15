@@ -1289,8 +1289,11 @@ class OBDRepository @Inject constructor(
                     val initialized = conn.initialize()
                     if (!initialized) {
                         conn.close()
+                        val initDetail = conn.initializationFailureDescription
                         _connectionState.value = ConnectionState.Error(
-                            "Connected to ${deviceInfo.name}, but the OBD adapter did not respond. Check that it is powered on and fully plugged into the vehicle, then try again."
+                            "Classic Bluetooth connected to ${deviceInfo.name}, but ELM327 initialization failed" +
+                                (initDetail?.let { ": $it" } ?: ". The adapter did not return a valid response.") +
+                                " Check adapter power and retry."
                         )
                         return@withContext
                     }
