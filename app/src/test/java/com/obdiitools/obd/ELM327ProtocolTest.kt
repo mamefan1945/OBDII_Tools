@@ -65,7 +65,7 @@ class ELM327ProtocolTest {
     @Test
     fun receiveAddressFilterCanBeRestoredExplicitlyWhenBareClearIsUnsupported() {
         assertEquals("ATCRA 7E8", ELM327Protocol.receiveAddressFilterCommand("7e8"))
-        assertEquals("ATCRA", ELM327Protocol.receiveAddressFilterCommand(null))
+        assertEquals("ATCRA 7E8", ELM327Protocol.receiveAddressFilterCommand())
     }
 
     @Test
