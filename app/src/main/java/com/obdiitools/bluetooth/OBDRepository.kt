@@ -67,6 +67,50 @@ class OBDRepository @Inject constructor(
 ) {
     private val SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 
+    /**
+     * Some ELM327 SPP firmwares expose the standard serial service without
+     * supporting authenticated/secure RFCOMM. Try secure SPP first, then retry
+     * with Android's insecure RFCOMM socket if secure negotiation fails.
+     */
+    @SuppressLint("MissingPermission")
+    private fun connectClassicSocket(device: android.bluetooth.BluetoothDevice): BluetoothSocket {
+        var secureFailure: Exception? = null
+        try {
+            val secureSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
+            try {
+                secureSocket.connect()
+                return secureSocket
+            } catch (error: Exception) {
+                secureFailure = error
+                runCatching { secureSocket.close() }
+            }
+        } catch (error: Exception) {
+            secureFailure = error
+        }
+
+        val insecureSocket = try {
+            device.createInsecureRfcommSocketToServiceRecord(SPP_UUID)
+        } catch (error: Exception) {
+            throw java.io.IOException(
+                "Classic Bluetooth secure SPP failed (${secureFailure?.javaClass?.simpleName}: ${secureFailure?.message}); " +
+                    "insecure SPP socket could not be created (${error.javaClass.simpleName}: ${error.message})",
+                error,
+            )
+        }
+        try {
+            insecureSocket.connect()
+            return insecureSocket
+        } catch (error: Exception) {
+            runCatching { insecureSocket.close() }
+            throw java.io.IOException(
+                "Classic Bluetooth SPP connection failed. Secure attempt: " +
+                    "${secureFailure?.javaClass?.simpleName}: ${secureFailure?.message}; " +
+                    "insecure attempt: ${error.javaClass.simpleName}: ${error.message}",
+                error,
+            )
+        }
+    }
+
     private val _connectionState = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     val connectionState: StateFlow<ConnectionState> = _connectionState.asStateFlow()
 
@@ -1237,14 +1281,7 @@ class OBDRepository @Inject constructor(
                                 }
                             }
                         } else {
-                            val socket: BluetoothSocket = device.createRfcommSocketToServiceRecord(SPP_UUID)
-                            try {
-                                socket.connect()
-                            } catch (error: Exception) {
-                                runCatching { socket.close() }
-                                throw error
-                            }
-                            ELM327Connection(socket)
+                            ELM327Connection(connectClassicSocket(device))
                         }
                     )
 
