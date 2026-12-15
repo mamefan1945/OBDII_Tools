@@ -779,7 +779,7 @@ class OBDRepository @Inject constructor(
      * adapter state that can suppress responses from the next ECU.
      */
     private suspend fun OBDConnection.restoreFunctionalObdAdapterState(
-        responseAddress: String? = null,
+        responseAddress: String = "7E8",
     ): Boolean {
         // Do not silently assume that the ELM accepted these settings. A stale
         // receive filter or physical header can make every subsequent functional
