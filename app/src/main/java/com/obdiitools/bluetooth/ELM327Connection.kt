@@ -23,6 +23,8 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
     @Volatile private var _lastByteReceivedMs: Long = System.currentTimeMillis()
     @Volatile private var responseDesynchronized = false
     @Volatile private var socketClosed = false
+    @Volatile private var _initializationFailureDescription: String? = null
+    override val initializationFailureDescription: String? get() = _initializationFailureDescription
     override val lastByteReceivedMs: Long get() = _lastByteReceivedMs
     override fun resetActivityTimer() { _lastByteReceivedMs = System.currentTimeMillis() }
 
@@ -33,16 +35,24 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
                 // Consume each command through its own prompt; never let delayed setup
                 // output bleed into the next command or the first live PID request.
                 val response = readResponseLines(if (cmd == "ATZ") 4000L else 1500L)
-                if (response.any { line ->
-                        val normalized = line.trim().uppercase()
-                        normalized == "?" || normalized.contains("ERROR") ||
-                            normalized.contains("UNABLE TO CONNECT")
-                    }) return@withContext false
+                val failure = response.firstOrNull { line ->
+                    val normalized = line.trim().uppercase()
+                    normalized == "?" || normalized.contains("ERROR") ||
+                        normalized.contains("UNABLE TO CONNECT")
+                }
+                if (failure != null) {
+                    _initializationFailureDescription = "Command $cmd returned: ${failure.take(160)}"
+                    android.util.Log.e("ELM327Connection", "Initialization failed: ${_initializationFailureDescription}; response=${response.joinToString(" | ").take(400)}")
+                    return@withContext false
+                }
+                android.util.Log.d("ELM327Connection", "Initialization command $cmd response: ${response.joinToString(" | ").take(200)}")
             }
             true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
+            _initializationFailureDescription = "${e.javaClass.simpleName}: ${e.message.orEmpty().take(200)}"
+            android.util.Log.e("ELM327Connection", "Initialization threw: ${_initializationFailureDescription}", e)
             false
         }
     }
