@@ -48,6 +48,9 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    suspend fun getSessionDataPoints(sessionId: Long): List<SessionDataPoint> =
+        sessionRepository.getDataPoints(sessionId)
+
     fun loadGpsTrail(sessionId: Long) {
         viewModelScope.launch {
             _gpsPoints.value = sessionRepository.getGpsPoints(sessionId)
