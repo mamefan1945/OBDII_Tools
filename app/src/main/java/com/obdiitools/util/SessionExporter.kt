@@ -84,6 +84,7 @@ object SessionExporter {
             sb.appendLine("# Adapter Model Confidence,${csvSafeCell(session.adapterModelConfidence)}")
         }
         sb.appendLine("# Start,${formatTimestamp(session.startTimeMs)}")
+        sb.appendLine("# Data rows,${points.size}")
         session.endTimeMs?.let { sb.appendLine("# End,${formatTimestamp(it)}") }
         if (options.includeTripStatistics) {
             session.endTimeMs?.let {
