@@ -69,9 +69,10 @@ class ELM327ProtocolTest {
     }
 
     @Test
-    fun adapterInitializationRestoresFunctionalObdStateWithoutRequiringAtzForBle() {
+    fun adapterInitializationDoesNotSendUnsupportedBareReceiveFilterCommand() {
+        assertEquals(false, ELM327Protocol.INIT_COMMANDS.contains("ATCRA"))
         assertEquals(true, ELM327Protocol.INIT_COMMANDS.containsAll(
-            listOf("ATCRA", "ATFCSM0", "ATNL", "ATSH 7DF", "ATCAF1", "ATSP0")
+            listOf("ATFCSM0", "ATNL", "ATSH 7DF", "ATCAF1", "ATSP0")
         ))
     }
 
