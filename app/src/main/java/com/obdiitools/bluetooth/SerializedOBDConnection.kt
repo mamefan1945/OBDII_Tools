@@ -15,6 +15,7 @@ class SerializedOBDConnection(
 ) : OBDConnection {
     private val mutex = Mutex()
 
+    override val initializationFailureDescription: String? get() = delegate.initializationFailureDescription
     override val isConnected: Boolean get() = delegate.isConnected
     override val transportStatusDescription: String get() = delegate.transportStatusDescription
     override val lastByteReceivedMs: Long get() = delegate.lastByteReceivedMs
