@@ -73,12 +73,12 @@ object ELM327Protocol {
      * Some BLE clones reject bare ATCRA, so Nissan diagnostics must explicitly
      * return the filter to the engine ECU response address after TCM reads.
      */
-    fun receiveAddressFilterCommand(responseAddress: String?): String {
+    fun receiveAddressFilterCommand(responseAddress: String = "7E8"): String {
         val normalized = responseAddress?.uppercase()
-        require(normalized == null || normalized.matches(Regex("^[0-9A-F]{3}$"))) {
+        require(normalized.matches(Regex("^[0-9A-F]{3}$"))) {
             "Response address must be a three-digit CAN identifier"
         }
-        return normalized?.let { "ATCRA $it" } ?: "ATCRA"
+        return "ATCRA $normalized"
     }
 
     /**
