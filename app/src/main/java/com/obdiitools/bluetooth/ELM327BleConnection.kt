@@ -42,6 +42,7 @@ internal fun shouldAbortBleInitialization(required: Boolean, response: List<Stri
 class ELM327BleConnection(
     private val context: Context,
     private val device: BluetoothDevice,
+    private val onLinkStateChanged: ((String) -> Unit)? = null,
 ) : OBDConnection {
 
     private val rxChannel = Channel<ByteArray>(capacity = 256)
@@ -142,6 +143,10 @@ class ELM327BleConnection(
                 lastGattDisconnectAtMs = System.currentTimeMillis()
                 AppLogger.e(TAG, "BLE link lost: status=$status newState=$newState; notifications=${monitorNotificationCount.get()}; dropped=${monitorDroppedNotificationCount.get()}")
             }
+            val linkDetail = "status=$status; newState=$newState; connected=$connected; " +
+                "disconnect_at_ms=${lastGattDisconnectAtMs ?: "none"}; " +
+                "notifications=${monitorNotificationCount.get()}; dropped=${monitorDroppedNotificationCount.get()}"
+            runCatching { onLinkStateChanged?.invoke(linkDetail) }
             if (connected) {
                 if (!gatt.discoverServices()) {
                     initializationFailed = true
