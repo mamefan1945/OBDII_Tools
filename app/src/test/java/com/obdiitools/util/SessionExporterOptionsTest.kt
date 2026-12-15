@@ -27,6 +27,12 @@ class SessionExporterOptionsTest {
     )
 
     @Test
+    fun dataRowCountIsIncludedInExportMetadata() {
+        val csv = SessionExporter.buildCsv(session, listOf(point), SessionShareOptions())
+        assertTrue(csv.contains("# Data rows,1"))
+    }
+
+    @Test
     fun excludingObdTelemetryDoesNotLeakObdDerivedGpsOrCvtColumns() {
         val csv = SessionExporter.buildCsv(
             session,
