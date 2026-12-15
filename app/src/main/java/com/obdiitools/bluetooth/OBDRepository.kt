@@ -413,7 +413,7 @@ class OBDRepository @Inject constructor(
                         }.getOrDefault("ERROR: failed to send session-close command")
                         results += "1081" to closeRaw
                     }
-                    runCatching { tx.restoreFunctionalObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState(responseAddress = "7E8") }
                 }
             }
             results
@@ -444,7 +444,7 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreFunctionalObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState(responseAddress = "7E8") }
                 }
             }
             results
@@ -490,7 +490,7 @@ class OBDRepository @Inject constructor(
                         }.getOrDefault("ERROR: failed to send session-close command")
                         results += "1081" to closeRaw
                     }
-                    runCatching { tx.restoreFunctionalObdAdapterState() }
+                    runCatching { tx.restoreFunctionalObdAdapterState(responseAddress = "7E8") }
                 }
             }
             results
@@ -734,14 +734,19 @@ class OBDRepository @Inject constructor(
      * Nissan probes configure ATCRA/ATFCSH/ATFCSD; restoring only ATSH leaves
      * adapter state that can suppress responses from the next ECU.
      */
-    private suspend fun OBDConnection.restoreFunctionalObdAdapterState(): Boolean {
+    private suspend fun OBDConnection.restoreFunctionalObdAdapterState(
+        responseAddress: String? = null,
+    ): Boolean {
         // Do not silently assume that the ELM accepted these settings. A stale
         // receive filter or physical header can make every subsequent functional
         // request look like an ECU NODATA response while BLE remains healthy.
+        // When a vehicle-specific response address is known, set it explicitly:
+        // some BLE adapters reject bare ATCRA and leave the previous filter active.
+        val receiveFilterCommand = ELM327Protocol.receiveAddressFilterCommand(responseAddress)
         val commands = listOf(
             "ATE0" to 300L,
             "ATL0" to 300L,
-            "ATCRA" to 300L,
+            receiveFilterCommand to 300L,
             "ATFCSM0" to 300L,
             "ATNL" to 300L,
             "ATSH 7DF" to 300L,
@@ -794,7 +799,7 @@ class OBDRepository @Inject constructor(
 
         sessionRepository.recordDiagnosticEvent(
             "OBD_ADAPTER_STATE_RESTORE",
-            "success=${failures.isEmpty()}; commands=${commands.size}; optional_unsupported=${optionalUnsupported.joinToString("; ").ifBlank { "<none>" }}; failures=${failures.joinToString("; ").ifBlank { "<none>" }}; probe=${probe.joinToString(" | ").take(180)}"
+            "success=${failures.isEmpty()}; commands=${commands.size}; receive_filter=$receiveFilterCommand; optional_unsupported=${optionalUnsupported.joinToString("; ").ifBlank { "<none>" }}; failures=${failures.joinToString("; ").ifBlank { "<none>" }}; probe=${probe.joinToString(" | ").take(180)}"
         )
         return failures.isEmpty()
     }
@@ -906,10 +911,10 @@ class OBDRepository @Inject constructor(
                 query("ATH0", 300)
                 query("ATS0", 300)
 
-                // A prior Deep Scan may have left a physical response filter or
-                // custom flow-control settings active. Explicitly clear them
-                // before selecting the CVT7 controller and its response ID.
-                query("ATCRA", 300)
+                // A prior diagnostic may have left a receive filter or custom
+                // flow-control settings active. The explicit ATCRA 7E9 below
+                // replaces any previous filter; bare ATCRA is rejected by this
+                // adapter and therefore cannot be relied on to clear it.
                 query("ATFCSM0", 300)
                 // ATAL is required for the 83-byte multi-frame CVT7 2101 response.
                 // Do not follow it with ATNL: that immediately disables long messages.
@@ -954,7 +959,7 @@ class OBDRepository @Inject constructor(
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     if (sessionAttempted) runCatching { queryLines("1081", 1200) }
-                    runCatching { restoreFunctionalObdAdapterState() }
+                    runCatching { restoreFunctionalObdAdapterState(responseAddress = "7E8") }
                 }
             }
         }
