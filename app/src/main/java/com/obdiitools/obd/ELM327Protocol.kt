@@ -9,7 +9,6 @@ object ELM327Protocol {
         "ATS0",     // Spaces off
         "ATH0",     // Headers off
         "ATAT1",    // Adaptive timing mode 1
-        "ATCRA",    // Clear receive-address filter left by prior diagnostics
         "ATFCSM0",  // Disable manual flow control
         "ATNL",     // Restore normal-length messages for standard OBD polling
         "ATSH 7DF", // Functional OBD request header
