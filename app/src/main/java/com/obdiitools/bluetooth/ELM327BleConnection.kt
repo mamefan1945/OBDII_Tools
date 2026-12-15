@@ -102,10 +102,10 @@ class ELM327BleConnection(
             InitCommand("ATS0", true),    // Spaces off
             InitCommand("ATH0", true),    // Headers off
             InitCommand("ATAT2", false),  // Optional adaptive timing mode 2
-            // BLE deliberately skips ATZ. Try to clear a stale receive filter, but
-            // some ELM-compatible adapters reject bare ATCRA; continue and rely on
-            // functional header setup (ATSH 7DF) when that optional reset is absent.
-            InitCommand("ATCRA", false),  // Best-effort clear receive-address filter
+            // BLE deliberately skips ATZ. Set the known functional engine ECU
+            // response filter explicitly; bare ATCRA is rejected by some adapters
+            // and can leave a stale physical-ECU filter active.
+            InitCommand("ATCRA 7E8", false), // Engine ECU response filter
             InitCommand("ATFCSM0", false),// Optional: disable manual flow control
             InitCommand("ATNL", false),   // Optional normal-length message mode
             InitCommand("ATSH 7DF", true),// Functional OBD request header
