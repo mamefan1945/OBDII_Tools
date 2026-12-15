@@ -1226,12 +1226,14 @@ class OBDRepository @Inject constructor(
                     val conn: OBDConnection = SerializedOBDConnection(
                         if (deviceInfo.isBle) {
                             ELM327BleConnection(context, device) { detail ->
-                                val expectedSessionId = activeSessionId ?: return@ELM327BleConnection
-                                scope.launch {
-                                    sessionRepository.recordDiagnosticEvent(
-                                        "BLE_GATT_LINK_STATE", detail,
-                                        expectedSessionId = expectedSessionId,
-                                    )
+                                val expectedSessionId = activeSessionId
+                                if (expectedSessionId != null) {
+                                    scope.launch {
+                                        sessionRepository.recordDiagnosticEvent(
+                                            "BLE_GATT_LINK_STATE", detail,
+                                            expectedSessionId = expectedSessionId,
+                                        )
+                                    }
                                 }
                             }
                         } else {
