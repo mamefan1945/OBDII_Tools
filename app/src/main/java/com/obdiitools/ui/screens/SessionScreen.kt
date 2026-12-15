@@ -312,9 +312,34 @@ fun SessionScreen(
                         includeMotionTelemetry = shareIncludeMotion,
                     )
                     scope.launch(Dispatchers.IO) {
-                        val intent = SessionExporter.buildShareIntent(context, session, dataPoints, options)
-                        withContext(Dispatchers.Main) {
-                            context.startActivity(android.content.Intent.createChooser(intent, "Share Session"))
+                        try {
+                            // Fetch from Room at share time. The detail screen's StateFlow is
+                            // populated asynchronously and may still be empty immediately after selection.
+                            val sessionPoints = viewModel.getSessionDataPoints(session.id)
+                            if (sessionPoints.isEmpty()) {
+                                withContext(Dispatchers.Main) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "No recorded data points found. CSV was not created.",
+                                        android.widget.Toast.LENGTH_LONG,
+                                    ).show()
+                                }
+                                return@launch
+                            }
+                            val intent = SessionExporter.buildShareIntent(context, session, sessionPoints, options)
+                            withContext(Dispatchers.Main) {
+                                context.startActivity(android.content.Intent.createChooser(intent, "Share Session"))
+                            }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Share failed: " + (e.message ?: "Unable to export session"),
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                            }
                         }
                     }
                 }) { Text("Share") }
