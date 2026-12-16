@@ -8,6 +8,21 @@ import org.junit.Test
 
 class NissanCvt7ProtocolTest {
     @Test
+    fun mapsNissanPhysicalRequestIdsToPairedResponseIds() {
+        assertEquals("7E9", NissanCvt7Protocol.responseAddressForRequest("7E1"))
+        assertEquals("75A", NissanCvt7Protocol.responseAddressForRequest("752"))
+        assertEquals("74D", NissanCvt7Protocol.responseAddressForRequest("745"))
+        assertEquals("750", NissanCvt7Protocol.responseAddressForRequest("748"))
+    }
+
+    @Test
+    fun rejectsInvalidOrUnsupportedPhysicalRequestIds() {
+        assertNull(NissanCvt7Protocol.responseAddressForRequest("7E8"))
+        assertNull(NissanCvt7Protocol.responseAddressForRequest("7DF"))
+        assertNull(NissanCvt7Protocol.responseAddressForRequest("XYZ"))
+        assertNull(NissanCvt7Protocol.responseAddressForRequest("7E1A"))
+    }
+    @Test
     fun recognizesKnownTransmissionPartNumberFromAsciiDid() {
         val partNumber = "31036-4AT0C"
         val encoded = partNumber.toByteArray(Charsets.US_ASCII)
