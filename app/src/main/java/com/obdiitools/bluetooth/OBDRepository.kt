@@ -712,6 +712,13 @@ class OBDRepository @Inject constructor(
                 val trace = mutableListOf<String>()
                 for (address in NISSAN_CVT7_ECU_CANDIDATES) {
                     onProgress("Identifying transmission controller at $address…")
+                    // Adapter restoration deliberately leaves ATCRA 7E8 active
+                    // for engine polling. Discovery must select this candidate's
+                    // paired response ID before probing it, or valid TCM replies
+                    // (7E9 for request 7E1) are filtered out by the adapter.
+                    val responseAddress = com.obdiitools.obd.NissanCvt7Protocol
+                        .responseAddressForRequest(address) ?: continue
+                    query("ATCRA $responseAddress", 300)
                     query("ATSH $address", 400)
 
                     // Read the standardized Nissan spare-part-number DID before
