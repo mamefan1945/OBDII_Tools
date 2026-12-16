@@ -65,6 +65,20 @@ object NissanCvt7Protocol {
     private const val REQUIRED_RESPONSE_BYTES = 83
 
     /**
+     * Derive the normal 11-bit CAN response ID for a physical diagnostic
+     * request ID. Nissan powertrain requests use the paired +8 response ID
+     * (for example 7E1 -> 7E9); manufacturer-specific 0x700-0x77F pairs
+     * follow the same addressing convention.
+     */
+    fun responseAddressForRequest(requestAddress: String): String? {
+        val normalized = requestAddress.uppercase()
+        if (!normalized.matches(Regex("^[0-9A-F]{3}$"))) return null
+        val requestId = normalized.toIntOrNull(16) ?: return null
+        if (requestId !in 0x700..0x77F && requestId !in 0x7E0..0x7E7) return null
+        return "%03X".format(requestId + 8)
+    }
+
+    /**
      * Read-only speed candidates transcribed from Car Scanner's 2019+ Nissan
      * Versa N18 CVT profile. They are TCM Mode 22 DIDs at 7E1 -> 7E9 and each
      * returns one unsigned km/h byte. This profile is not a 2016 Sentra profile,
