@@ -1054,7 +1054,11 @@ class OBDRepository @Inject constructor(
                 com.obdiitools.obd.NissanCvt7PollResult(
                     sample = null,
                     rawResponse = "10C0: ${sessionResponse.joinToString(" | ").take(180)} || 2103: ${statusResponse.joinToString(" | ").take(180)} || 2101: ${response.joinToString(" | ").take(500)}",
-                    parseStatus = "Request exception: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}",
+                    parseStatus = if (liveReadStarted && error is ElmIncompleteResponseException) {
+                        "2101 incomplete: ${com.obdiitools.obd.NissanCvt7Protocol.diagnoseLiveData(response)}; ${error.message}"
+                    } else {
+                        "Request exception: ${error.javaClass.simpleName}: ${error.message ?: "no detail"}"
+                    },
                 )
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
