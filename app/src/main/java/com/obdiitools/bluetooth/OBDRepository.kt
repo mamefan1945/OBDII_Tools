@@ -139,6 +139,7 @@ class OBDRepository @Inject constructor(
     @Volatile private var isNissanVehicle = false
     private var nissanCvt7PollingJob: Job? = null
     private var lastNissanCvt7FailureEventAtMs = 0L
+    private var lastNissanCvt7RoutingDiagnosticAtMs = 0L
     private var nissanCvt7FailureCount = 0
     private var nissanCvt7SuccessCount = 0
     private val nissanCvt7FailureReasons = linkedMapOf<String, Int>()
@@ -855,6 +856,50 @@ class OBDRepository @Inject constructor(
         return failures.isEmpty()
     }
 
+    /**
+     * Return from one CVT7 sample to functional OBD routing without repeating
+     * the full adapter reset and 0100 verification on every sample. The CVT7
+     * poll changes only the request header and receive filter; protocol,
+     * formatting, timeout, and flow-control settings remain valid for Mode 01.
+     * If either routing command is not acknowledged, fall back to the complete
+     * verified restore before releasing the serialized adapter transaction.
+     */
+    private suspend fun OBDConnection.restoreFunctionalObdRouting(): Boolean {
+        val commands = listOf("ATCRA 7E8", "ATSH 7DF")
+        val failures = mutableListOf<String>()
+        for (command in commands) {
+            val lines = try {
+                queryLines(command, 300)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                listOf("ERROR: ${error.javaClass.simpleName}: ${error.message.orEmpty()}")
+            }
+            if (lines.none { it.trim().equals("OK", ignoreCase = true) }) {
+                failures += "$command=${lines.joinToString(" | ").ifBlank { "<empty>" }.take(100)}"
+            }
+        }
+
+        if (failures.isNotEmpty()) {
+            val restored = restoreFunctionalObdAdapterState(responseAddress = "7E8")
+            sessionRepository.recordDiagnosticEvent(
+                "NISSAN_CVT7_ROUTING_RESTORE_FAILED",
+                "fast_restore_failures=${failures.joinToString("; ")}; full_restore=$restored"
+            )
+            return restored
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastNissanCvt7RoutingDiagnosticAtMs >= 60_000L) {
+            lastNissanCvt7RoutingDiagnosticAtMs = now
+            sessionRepository.recordDiagnosticEvent(
+                "NISSAN_CVT7_ROUTING_RESTORE",
+                "success=true; commands=2; receive_filter=ATCRA 7E8; request_header=ATSH 7DF; full_restore=false"
+            )
+        }
+        return true
+    }
+
     private fun summarizeDiagnosticResponse(lines: List<String>): String {
         val summary = lines
             .map { it.filterNot(Char::isWhitespace).uppercase() }
@@ -975,7 +1020,6 @@ class OBDRepository @Inject constructor(
                 query("ATCAF1", 300)
                 query("ATSH ${ecuAddress.uppercase()}", 400)
                 query("ATCRA 7E9", 300)
-                query("ATST32", 300)
 
                 // Follow the verified CVT7 request order: enter the enhanced
                 // session, read the supported 2103 status identifier, then
@@ -1010,7 +1054,7 @@ class OBDRepository @Inject constructor(
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
                     if (sessionAttempted) runCatching { queryLines("1081", 1200) }
-                    runCatching { restoreFunctionalObdAdapterState(responseAddress = "7E8") }
+                    runCatching { restoreFunctionalObdRouting() }
                 }
             }
         }
