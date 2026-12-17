@@ -17,6 +17,12 @@ internal class ElmResponseAccumulator {
     val lines: List<String>
         get() = completedLines.toList()
 
+    /** Includes an unterminated final fragment for diagnostics after a timeout. */
+    fun snapshotLines(): List<String> = buildList {
+        addAll(completedLines)
+        partialLine.takeIf { it.isNotBlank() }?.let(::add)
+    }
+
     fun append(bytes: ByteArray) {
         if (promptReceived) return
         for (byte in bytes) {
