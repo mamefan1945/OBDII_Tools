@@ -32,7 +32,7 @@ class ElmResponseReaderTest {
 
     @Test fun preservesCompleteAndUnterminatedLinesWhenPromptTimesOut() {
         var now = 0L
-        val chunks = ArrayDeque(listOf("07A\\r0:61010000\\r1:0019".toByteArray()))
+        val chunks = ArrayDeque(listOf("07A\r0:61010000\r1:0019".toByteArray()))
         val reader = ElmResponseReader(
             isConnected = { true },
             readChunk = { chunks.removeFirstOrNull() },
