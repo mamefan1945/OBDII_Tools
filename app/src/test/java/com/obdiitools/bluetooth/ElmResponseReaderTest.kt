@@ -30,6 +30,20 @@ class ElmResponseReaderTest {
         assertThrows(IOException::class.java) { reader.read(10) }
     }
 
+    @Test fun preservesCompleteAndUnterminatedLinesWhenPromptTimesOut() {
+        var now = 0L
+        val chunks = ArrayDeque(listOf("07A\\r0:61010000\\r1:0019".toByteArray()))
+        val reader = ElmResponseReader(
+            isConnected = { true },
+            readChunk = { chunks.removeFirstOrNull() },
+            onActivity = {},
+            pause = { now += it },
+            now = { now },
+        )
+        val error = assertThrows(ElmIncompleteResponseException::class.java) { reader.read(10) }
+        assertEquals(listOf("07A", "0:61010000", "1:0019"), error.partialLines)
+    }
+
     @Test fun rejectsTransactionWhenTransportReportsDroppedChunks() {
         var dropped = 0L
         val chunks = ArrayDeque(listOf("4100>".toByteArray()))
