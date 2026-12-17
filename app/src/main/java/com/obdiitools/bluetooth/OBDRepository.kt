@@ -1000,6 +1000,7 @@ class OBDRepository @Inject constructor(
             var sessionResponse = emptyList<String>()
             var statusResponse = emptyList<String>()
             var response = emptyList<String>()
+            var liveReadStarted = false
             var sessionAttempted = false
             try {
                 query("ATE0", 300)
@@ -1029,6 +1030,7 @@ class OBDRepository @Inject constructor(
                 sessionAttempted = true
                 sessionResponse = queryLines("10C0", 1500)
                 statusResponse = queryLines("2103", 1800)
+                liveReadStarted = true
                 response = queryLines("2101", 8000)
                 val sample = com.obdiitools.obd.NissanCvt7Protocol.parseLiveData(response)
                 val sessionStatus = if (com.obdiitools.obd.NissanCvt7Protocol.hasPositiveResponse(sessionResponse, "50C0")) {
@@ -1046,6 +1048,9 @@ class OBDRepository @Inject constructor(
                 )
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
+                if (liveReadStarted && error is ElmIncompleteResponseException) {
+                    response = error.partialLines
+                }
                 com.obdiitools.obd.NissanCvt7PollResult(
                     sample = null,
                     rawResponse = "10C0: ${sessionResponse.joinToString(" | ").take(180)} || 2103: ${statusResponse.joinToString(" | ").take(180)} || 2101: ${response.joinToString(" | ").take(500)}",
