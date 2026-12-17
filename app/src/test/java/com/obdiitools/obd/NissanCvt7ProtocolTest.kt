@@ -138,6 +138,14 @@ class NissanCvt7ProtocolTest {
     }
 
     @Test
+    fun rejectsDamagedFragmentsInsteadOfShiftingSubsequentTelemetryBytes() {
+        val damaged = capturedResponse().toMutableList()
+        damaged[4] = "2:82B300GG161905"
+        assertNull(NissanCvt7Protocol.parseLiveData(damaged))
+        assertTrue(NissanCvt7Protocol.diagnoseLiveData(damaged).startsWith("Malformed/non-hex response fragment"))
+    }
+
+    @Test
     fun rejectsIncompleteOrUnframedCvt7Responses() {
         val capture = capturedResponse()
         assertNull(NissanCvt7Protocol.parseLiveData(capture.take(10)))
