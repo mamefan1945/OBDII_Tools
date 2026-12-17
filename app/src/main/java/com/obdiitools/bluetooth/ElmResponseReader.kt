@@ -2,6 +2,12 @@ package com.obdiitools.bluetooth
 
 import java.io.IOException
 
+/** An ELM response that began but never reached its prompt; preserves received lines. */
+internal class ElmIncompleteResponseException(
+    message: String,
+    val partialLines: List<String>,
+) : IOException(message)
+
 /**
  * Transport-neutral ELM terminal reader shared by BLE notifications and RFCOMM streams.
  * A transaction is complete only when the ELM prompt is observed. Fragment arrival extends
@@ -31,14 +37,16 @@ internal class ElmResponseReader(
             val deadline = if (receivedAny) minOf(idleDeadline, hardDeadline) else firstByteDeadline
             if (currentTime >= deadline) {
                 val reason = if (receivedAny) "idle/hard timeout" else "no response bytes"
-                throw IOException(
+                throw ElmIncompleteResponseException(
                     "Incomplete ELM response ($reason); prompt not received; " +
-                        "partial=${accumulator.partialLine}; lines=${accumulator.lines.size}"
+                        "partial=${accumulator.partialLine}; lines=${accumulator.lines.size}",
+                    accumulator.snapshotLines(),
                 )
             }
             if (!isConnected()) {
-                throw IOException(
-                    "Adapter disconnected while awaiting ELM prompt; partial=${accumulator.partialLine}"
+                throw ElmIncompleteResponseException(
+                    "Adapter disconnected while awaiting ELM prompt; partial=${accumulator.partialLine}",
+                    accumulator.snapshotLines(),
                 )
             }
 
