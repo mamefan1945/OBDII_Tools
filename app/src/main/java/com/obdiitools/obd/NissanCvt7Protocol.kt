@@ -258,12 +258,17 @@ object NissanCvt7Protocol {
 
                 // ELM response fragments are labelled with a single hex digit
                 // and a colon. Strip only that framing label, not payload bytes.
-                if (!line.matches(Regex("^(?:[0-9A-F]:)?[0-9A-F]+$"))) {
-                    // Never skip a damaged ISO-TP fragment: doing so shifts all
-                    // following byte offsets and can produce plausible but false telemetry.
+                val fragment = if (line.length >= 2 && line[0] in "0123456789ABCDEF" && line[1] == ':') {
+                    line.substring(2)
+                } else {
+                    line
+                }
+                // Preserve valid legacy captures and reject corrupted fragments;
+                // never skip damaged bytes and shift all subsequent telemetry offsets.
+                if (fragment.isEmpty() || !fragment.all { it in "0123456789ABCDEF" }) {
                     return null
                 }
-                append(line.replace(Regex("^[0-9A-F]:"), ""))
+                append(fragment)
             }
         }
 
