@@ -259,7 +259,9 @@ object NissanCvt7Protocol {
                 // ELM response fragments are labelled with a single hex digit
                 // and a colon. Strip only that framing label, not payload bytes.
                 if (!line.matches(Regex("^(?:[0-9A-F]:)?[0-9A-F]+$"))) {
-                    return@forEachIndexed
+                    // Never skip a damaged ISO-TP fragment: doing so shifts all
+                    // following byte offsets and can produce plausible but false telemetry.
+                    return null
                 }
                 append(line.replace(Regex("^[0-9A-F]:"), ""))
             }
