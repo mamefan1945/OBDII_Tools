@@ -598,17 +598,17 @@ class ELM327BleConnection(
         val bytes = "$command\r".toByteArray(Charsets.UTF_8)
 
         if (writeNoResponse) {
-            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                activeGatt.writeCharacteristic(char, bytes, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE) == BluetoothStatusCodes.SUCCESS
-            } else {
-                @Suppress("DEPRECATION")
-                char.value = bytes
-                @Suppress("DEPRECATION")
-                char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
-                @Suppress("DEPRECATION")
-                activeGatt.writeCharacteristic(char)
+            // Android can transiently reject a GATT write while its internal
+            // operation queue is busy. A false/non-success start result means
+            // the write was not queued, so retrying is safe; never retry a write
+            // that was accepted by Android because its delivery would be ambiguous.
+            val started = startNoResponseWriteWithRetry(activeGatt, char, bytes)
+            if (!started) {
+                throw java.io.IOException(
+                    "BLE write was rejected by the platform after bounded retries; " +
+                        "gattConnected=$connected; $transportStatusDescription"
+                )
             }
-            if (!started) throw java.io.IOException("BLE write was rejected by the platform")
             recordAdapterCommand(command)
             return
         }
@@ -633,6 +633,42 @@ class ELM327BleConnection(
             throw java.io.IOException("BLE characteristic write failed with status $lastWriteStatus")
         }
         recordAdapterCommand(command)
+    }
+
+    private fun startNoResponseWriteWithRetry(
+        activeGatt: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        bytes: ByteArray,
+    ): Boolean {
+        val retryDelaysMs = longArrayOf(40L, 100L, 200L)
+        for (attempt in 0..retryDelaysMs.size) {
+            if (!connected || gatt !== activeGatt) return false
+            val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activeGatt.writeCharacteristic(
+                    characteristic,
+                    bytes,
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                ) == BluetoothStatusCodes.SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.value = bytes
+                @Suppress("DEPRECATION")
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                activeGatt.writeCharacteristic(characteristic)
+            }
+            if (started) return true
+            if (attempt < retryDelaysMs.size) {
+                AppLogger.w(TAG, "Android rejected BLE write start; retry ${attempt + 1}/${retryDelaysMs.size}")
+                try {
+                    Thread.sleep(retryDelaysMs[attempt])
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return false
+                }
+            }
+        }
+        return false
     }
 
     /**
@@ -707,6 +743,16 @@ class ELM327BleConnection(
         ).read(timeoutMs).also {
             responseDesynchronized = false
         }
+    } catch (e: ElmIncompleteResponseException) {
+        responseDesynchronized = true
+        val dropped = monitorDroppedNotificationCount.get()
+        // Keep the typed timeout and its partial ELM lines intact so the CVT
+        // poller can distinguish a short response from NODATA/framing errors.
+        throw ElmIncompleteResponseException(
+            "${e.message}; BLE notifications=${monitorNotificationCount.get()}; " +
+                "dropped_total=$dropped; state=$adapterCommandState; $transportStatusDescription",
+            e.partialLines,
+        )
     } catch (e: java.io.IOException) {
         responseDesynchronized = true
         val dropped = monitorDroppedNotificationCount.get()
