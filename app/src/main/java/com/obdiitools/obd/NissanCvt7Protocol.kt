@@ -212,6 +212,18 @@ object NissanCvt7Protocol {
      */
     fun diagnoseLiveData(lines: List<String>): String {
         if (lines.isEmpty()) return "No response lines (timeout/NODATA)."
+        val normalizedLines = lines
+            .map { it.filterNot(Char::isWhitespace).uppercase() }
+            .filter { it.isNotEmpty() }
+        if (normalizedLines.isEmpty()) return "No response lines (timeout/NODATA)."
+        if (normalizedLines.any { it == "NODATA" }) {
+            return "ECU returned NODATA (no response)."
+        }
+        val adapterError = normalizedLines.firstOrNull {
+            it == "?" || it.contains("ERROR") || it.contains("UNABLETOCONNECT") ||
+                it.contains("BUSERROR") || it.contains("CANERROR")
+        }
+        if (adapterError != null) return "Adapter/ECU error response: $adapterError."
         val firstLine = lines.first().filterNot(Char::isWhitespace).uppercase()
         if (!firstLine.startsWith("07A")) {
             return "Framing mismatch: first line ${firstLine.take(80)}; expected 07A prefix."
