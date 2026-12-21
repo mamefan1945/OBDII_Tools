@@ -122,7 +122,7 @@ class NissanCvt7ProtocolTest {
                 .toMutableList()
             payload[70] = rawSelector
             val response = listOf("07A") + payload.chunked(7).mapIndexed { index, bytes ->
-                "${index.toString(16).uppercase()}:${bytes.joinToString("")}"
+                "${(index % 16).toString(16).uppercase()}:${bytes.joinToString("")}"
             }
             return NissanCvt7Protocol.parseLiveData(response)?.selectorPosition
         }
@@ -161,7 +161,7 @@ class NissanCvt7ProtocolTest {
             .toMutableList()
         payload[86] = "05"
         val invalid = listOf("07A") + payload.chunked(7).mapIndexed { index, bytes ->
-            "${index.toString(16).uppercase()}:${bytes.joinToString("")}"
+            "${(index % 16).toString(16).uppercase()}:${bytes.joinToString("")}"
         }
 
         val live = NissanCvt7Protocol.parseLiveData(invalid)
@@ -177,7 +177,7 @@ class NissanCvt7ProtocolTest {
             .toMutableList()
         payload[22] = "FE"
         val response = listOf("07A") + payload.chunked(7).mapIndexed { index, bytes ->
-            "${index.toString(16).uppercase()}:${bytes.joinToString("")}"
+            "${(index % 16).toString(16).uppercase()}:${bytes.joinToString("")}"
         }
 
         assertEquals(-2, NissanCvt7Protocol.parseLiveData(response)?.slipRpm)
@@ -250,6 +250,22 @@ class NissanCvt7ProtocolTest {
 
         val short = listOf("07A", "0:6101" + "00".repeat(20))
         assertTrue(NissanCvt7Protocol.diagnoseLiveData(short).startsWith("Short response:"))
+    }
+
+    @Test
+    fun classifiesNoDataAsNoResponseRatherThanFramingMismatch() {
+        assertEquals(
+            "ECU returned NODATA (no response).",
+            NissanCvt7Protocol.diagnoseLiveData(listOf("NODATA"))
+        )
+        assertEquals(
+            "ECU returned NODATA (no response).",
+            NissanCvt7Protocol.diagnoseLiveData(listOf("NO DATA"))
+        )
+        assertEquals(
+            "No response lines (timeout/NODATA).",
+            NissanCvt7Protocol.diagnoseLiveData(emptyList())
+        )
     }
 
     @Test
