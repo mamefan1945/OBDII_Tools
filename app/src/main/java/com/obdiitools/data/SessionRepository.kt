@@ -67,6 +67,14 @@ class SessionRepository @Inject constructor(
     private companion object {
         const val SESSION_POINT_MATCH_WINDOW_MS = 750L
         const val MAX_PENDING_DIAGNOSTIC_EVENTS = 1024
+        const val MAX_STALE_CONNECTION_DIAGNOSTIC_AGE_MS = 5 * 60 * 1000L
+        val STALE_CONNECTION_DIAGNOSTIC_TYPES = setOf(
+            "OBD_ADAPTER_STATE_RESTORE",
+            "NISSAN_CVT7_ROUTING_RESTORE_FAILED",
+            "OBD_TRANSACTION_RECOVERY",
+            "OBD_CONNECTION_LOST",
+            "OBD_DISCONNECTED",
+        )
         const val DIAGNOSTIC_PAYLOAD_CHUNK_SIZE = 300
         const val MAX_TRIP_GPS_ACCURACY_METERS = 50f
         const val MAX_TRIP_GPS_GAP_MS = 5_000L
@@ -122,6 +130,16 @@ class SessionRepository @Inject constructor(
         // bounded diagnostic evidence and attach it to the next session export.
         try {
             mutex.withLock {
+                // Transport cleanup/recovery events left after an earlier trip
+                // must not be attached to a later session as if they happened
+                // during that drive. Keep recent connection diagnostics and all
+                // pre-drive scan evidence, which can legitimately be older.
+                val staleConnectionEventCutoff =
+                    session.startTimeMs - MAX_STALE_CONNECTION_DIAGNOSTIC_AGE_MS
+                pendingDiagnosticEvents.removeAll { event ->
+                    event.eventType in STALE_CONNECTION_DIAGNOSTIC_TYPES &&
+                        event.timestampMs < staleConnectionEventCutoff
+                }
                 // Remove each queued event only after its insert succeeds, so a
                 // partial database failure cannot duplicate already-written rows.
                 while (pendingDiagnosticEvents.isNotEmpty()) {
