@@ -602,7 +602,9 @@ class ELM327BleConnection(
             // operation queue is busy. A false/non-success start result means
             // the write was not queued, so retrying is safe; never retry a write
             // that was accepted by Android because its delivery would be ambiguous.
-            val started = startNoResponseWriteWithRetry(activeGatt, char, bytes)
+            val started = startCharacteristicWriteWithRetry(
+                activeGatt, char, bytes, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+            )
             if (!started) {
                 throw java.io.IOException(
                     "BLE write was rejected by the platform after bounded retries; " +
@@ -615,17 +617,15 @@ class ELM327BleConnection(
 
         writeAck.drainPermits()
         lastWriteStatus = BluetoothGatt.GATT_SUCCESS
-        val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activeGatt.writeCharacteristic(char, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == BluetoothStatusCodes.SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            char.value = bytes
-            @Suppress("DEPRECATION")
-            char.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            @Suppress("DEPRECATION")
-            activeGatt.writeCharacteristic(char)
+        val started = startCharacteristicWriteWithRetry(
+            activeGatt, char, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        )
+        if (!started) {
+            throw java.io.IOException(
+                "BLE write-with-response was rejected by the platform after bounded retries; " +
+                    "gattConnected=$connected; $transportStatusDescription"
+            )
         }
-        if (!started) throw java.io.IOException("BLE write was rejected by the platform")
         if (!writeAck.tryAcquire(500, TimeUnit.MILLISECONDS)) {
             throw java.io.IOException("BLE characteristic write timed out")
         }
@@ -635,10 +635,11 @@ class ELM327BleConnection(
         recordAdapterCommand(command)
     }
 
-    private fun startNoResponseWriteWithRetry(
+    private fun startCharacteristicWriteWithRetry(
         activeGatt: BluetoothGatt,
         characteristic: BluetoothGattCharacteristic,
         bytes: ByteArray,
+        writeType: Int,
     ): Boolean {
         val retryDelaysMs = longArrayOf(40L, 100L, 200L)
         for (attempt in 0..retryDelaysMs.size) {
@@ -647,13 +648,13 @@ class ELM327BleConnection(
                 activeGatt.writeCharacteristic(
                     characteristic,
                     bytes,
-                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                    writeType,
                 ) == BluetoothStatusCodes.SUCCESS
             } else {
                 @Suppress("DEPRECATION")
                 characteristic.value = bytes
                 @Suppress("DEPRECATION")
-                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                characteristic.writeType = writeType
                 @Suppress("DEPRECATION")
                 activeGatt.writeCharacteristic(characteristic)
             }
