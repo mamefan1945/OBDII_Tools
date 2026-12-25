@@ -79,6 +79,15 @@ object ELM327Protocol {
         }
         return "ATCRA $normalized"
     }
+    /** Resolve the normal 11-bit physical response ID for a request ID.
+     * Mazda DSC 0x760 responds at 0x768; powertrain 0x7E1 responds at 0x7E9.
+     * The ELM receive filter must follow the selected ECU or its reply is discarded.
+     */
+    fun udsResponseAddress(requestAddress: String): String? {
+        val requestId = requestAddress.toIntOrNull(16) ?: return null
+        if (requestAddress.length != 3 || requestId !in 0x700..0x7F7) return null
+        return "%03X".format(requestId + 8)
+    }
 
     /**
      * The support bitmap is advisory on some ECUs. Continue sampling the two
