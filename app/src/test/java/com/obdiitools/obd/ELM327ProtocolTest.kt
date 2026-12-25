@@ -69,6 +69,15 @@ class ELM327ProtocolTest {
     }
 
     @Test
+    fun resolvesPhysicalUdsResponseAddressesForMazdaAndPowertrainEcus() {
+        assertEquals("768", ELM327Protocol.udsResponseAddress("760"))
+        assertEquals("7E9", ELM327Protocol.udsResponseAddress("7E1"))
+        assertEquals("7E8", ELM327Protocol.udsResponseAddress("7E0"))
+        assertEquals(null, ELM327Protocol.udsResponseAddress("7F8"))
+        assertEquals(null, ELM327Protocol.udsResponseAddress("bad"))
+    }
+
+    @Test
     fun adapterInitializationDoesNotSendUnsupportedBareReceiveFilterCommand() {
         assertEquals(false, ELM327Protocol.INIT_COMMANDS.contains("ATCRA"))
         assertEquals(true, ELM327Protocol.INIT_COMMANDS.containsAll(
