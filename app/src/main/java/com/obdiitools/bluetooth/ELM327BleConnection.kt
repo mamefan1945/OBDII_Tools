@@ -411,11 +411,18 @@ class ELM327BleConnection(
     }
 
     override suspend fun queryUds(ecuAddress: String, did: String): String = withContext(Dispatchers.IO) {
-        var headerChanged = false
+        var routingChanged = false
         try {
             prepareForCommand()
+            // Match the receive filter to the physical ECU response ID. BLE
+            // initialization defaults to 7E8, which otherwise drops Mazda 768.
+            ELM327Protocol.udsResponseAddress(ecuAddress)?.let { responseAddress ->
+                routingChanged = true
+                sendRaw("ATCRA $responseAddress")
+                readResponseLines(1000)
+            }
+            routingChanged = true
             sendRaw("ATSH $ecuAddress")
-            headerChanged = true
             readResponseLines(1000)
             sendRaw("22$did")
             // Preserve indexed continuation lines for the UDS parser.
@@ -423,10 +430,12 @@ class ELM327BleConnection(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } finally {
-            if (headerChanged) withContext(NonCancellable) {
+            if (routingChanged) withContext(NonCancellable) {
                 runCatching {
                     if (isConnected) {
                         prepareForCommand()
+                        sendRaw("ATCRA 7E8")
+                        readResponseLines(1000)
                         sendRaw("ATSH 7DF")
                         readResponseLines(1000)
                     }
@@ -434,7 +443,6 @@ class ELM327BleConnection(
             }
         }
     }
-
     override suspend fun pingEcu(address: String): String = withContext(Dispatchers.IO) {
         var headerChanged = false
         suspend fun readOptionalEcuResponse(timeoutMs: Long): List<String> {
