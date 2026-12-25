@@ -100,11 +100,18 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
     }
 
     override suspend fun queryUds(ecuAddress: String, did: String): String = withContext(Dispatchers.IO) {
-        var headerChanged = false
+        var routingChanged = false
         try {
             prepareForCommand()
+            // Match the receive filter to the physical ECU response ID. BLE
+            // initialization defaults to 7E8, which otherwise drops Mazda 768.
+            ELM327Protocol.udsResponseAddress(ecuAddress)?.let { responseAddress ->
+                routingChanged = true
+                sendRaw("ATCRA $responseAddress")
+                readResponseLines(1000)
+            }
+            routingChanged = true
             sendRaw("ATSH $ecuAddress")
-            headerChanged = true
             readResponseLines(1000)
             // UDS Mode 22: ReadDataByIdentifier — 3000 ms allows multi-frame reassembly.
             sendRaw("22$did")
@@ -116,16 +123,17 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
         } catch (_: Exception) {
             ""
         } finally {
-            if (headerChanged) withContext(NonCancellable) {
+            if (routingChanged) withContext(NonCancellable) {
                 runCatching {
                     prepareForCommand()
+                    sendRaw("ATCRA 7E8")
+                    readResponseLines(1000)
                     sendRaw("ATSH 7DF")
                     readResponseLines(1000)
                 }
             }
         }
     }
-
     override suspend fun pingEcu(address: String): String = withContext(Dispatchers.IO) {
         var headerChanged = false
         suspend fun readOptionalEcuResponse(timeoutMs: Long): List<String> {
