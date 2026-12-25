@@ -21,6 +21,9 @@ import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -47,6 +50,11 @@ class ELM327BleConnection(
 
     private val rxChannel = Channel<ByteArray>(capacity = 256)
     private val writeAck = Semaphore(0)
+    // Android permits only one outstanding GATT operation per connection. Serialize
+    // every TX write and never reuse a connection after an ambiguous write timeout.
+    private val gattWriteMutex = Mutex()
+    @Volatile private var writeTransportFailed = false
+    @Volatile private var lastNoResponseWriteAtMs = 0L
     // Released when CCCD write completes (or immediately if no CCCD needed)
     private val notifyReady = Semaphore(0)
     private val servicesReady = Semaphore(0)
@@ -287,9 +295,9 @@ class ELM327BleConnection(
         }
     }
 
-    override val isConnected: Boolean get() = connected && gatt != null
+    override val isConnected: Boolean get() = connected && gatt != null && !writeTransportFailed
     override val transportStatusDescription: String
-        get() = "gattConnected=$connected; gattPresent=${gatt != null}; " +
+        get() = "gattConnected=$connected; gattPresent=${gatt != null}; writeTransportFailed=$writeTransportFailed; " +
             "lastGattStatus=$lastGattStatus; lastGattNewState=$lastGattNewState; " +
             "lastGattDisconnectAtMs=${lastGattDisconnectAtMs ?: "none"}; " +
             "notifications=${monitorNotificationCount.get()}; dropped=${monitorDroppedNotificationCount.get()}"
@@ -591,10 +599,10 @@ class ELM327BleConnection(
                 normalized != "OK"
         } ?: ""
 
-    private fun sendRaw(command: String) {
+    private suspend fun sendRaw(command: String) = gattWriteMutex.withLock {
         val char = txChar ?: throw java.io.IOException("BLE transmit characteristic is unavailable")
         val activeGatt = gatt ?: throw java.io.IOException("BLE GATT connection is closed")
-        if (!connected) throw java.io.IOException("BLE adapter is disconnected")
+        if (!connected || writeTransportFailed) throw java.io.IOException("BLE adapter is disconnected or its GATT write channel is unusable; $transportStatusDescription")
         val bytes = "$command\r".toByteArray(Charsets.UTF_8)
 
         if (writeNoResponse) {
@@ -606,13 +614,20 @@ class ELM327BleConnection(
                 activeGatt, char, bytes, BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
             )
             if (!started) {
+                writeTransportFailed = true
                 throw java.io.IOException(
-                    "BLE write was rejected by the platform after bounded retries; " +
+                    "BLE write was rejected by the platform after bounded retries; GATT write channel marked unusable; " +
                         "gattConnected=$connected; $transportStatusDescription"
                 )
             }
+            // WRITE_TYPE_NO_RESPONSE has no completion acknowledgement. Give Android's
+            // single-operation GATT queue time to drain before accepting another TX.
+            val now = System.currentTimeMillis()
+            val remaining = 50L - (now - lastNoResponseWriteAtMs)
+            if (lastNoResponseWriteAtMs != 0L && remaining > 0L) delay(remaining)
+            lastNoResponseWriteAtMs = System.currentTimeMillis()
             recordAdapterCommand(command)
-            return
+            return@withLock
         }
 
         writeAck.drainPermits()
@@ -621,13 +636,20 @@ class ELM327BleConnection(
             activeGatt, char, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         )
         if (!started) {
+            writeTransportFailed = true
             throw java.io.IOException(
-                "BLE write-with-response was rejected by the platform after bounded retries; " +
+                "BLE write-with-response was rejected by the platform after bounded retries; GATT write channel marked unusable; " +
                     "gattConnected=$connected; $transportStatusDescription"
             )
         }
-        if (!writeAck.tryAcquire(500, TimeUnit.MILLISECONDS)) {
-            throw java.io.IOException("BLE characteristic write timed out")
+        if (!writeAck.tryAcquire(1000, TimeUnit.MILLISECONDS)) {
+            // The platform accepted the operation but never acknowledged it. Its
+            // completion is now ambiguous; do not drain/reuse the semaphore or send
+            // another command on this GATT instance (a late callback could ack the wrong write).
+            writeTransportFailed = true
+            throw java.io.IOException(
+                "BLE characteristic write timed out; GATT write channel marked unusable; $transportStatusDescription"
+            )
         }
         if (lastWriteStatus != BluetoothGatt.GATT_SUCCESS) {
             throw java.io.IOException("BLE characteristic write failed with status $lastWriteStatus")
@@ -643,7 +665,7 @@ class ELM327BleConnection(
     ): Boolean {
         val retryDelaysMs = longArrayOf(40L, 100L, 200L)
         for (attempt in 0..retryDelaysMs.size) {
-            if (!connected || gatt !== activeGatt) return false
+            if (!connected || writeTransportFailed || gatt !== activeGatt) return false
             val started = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 activeGatt.writeCharacteristic(
                     characteristic,
