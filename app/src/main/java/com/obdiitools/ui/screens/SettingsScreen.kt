@@ -9,6 +9,7 @@ import android.companion.BluetoothDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.companion.ObservingDevicePresenceRequest
 import android.content.IntentSender
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -121,6 +122,7 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
         }
     }
     fun registerAdapterForAutoLaunch() {
+        if (Build.VERSION.SDK_INT < 31 || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP)) return
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
         val namePattern = prefs.lastAdapterName?.let { Pattern.compile(Pattern.quote(it)) } ?: Pattern.compile(".*")
         val request = AssociationRequest.Builder()
