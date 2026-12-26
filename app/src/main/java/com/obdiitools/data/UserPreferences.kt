@@ -16,6 +16,10 @@ data class UserPreferences(
     val fuelEconomyUnit:      FuelEconomyUnit = FuelEconomyUnit.L100KM,
     val alertThresholds:      AlertThresholds = AlertThresholds(),
     val keepScreenOn:         Boolean         = false,
+    val autoConnectToLastAdapter: Boolean     = false,
+    val lastAdapterAddress:   String?         = null,
+    val lastAdapterName:      String?         = null,
+    val lastAdapterIsBle:     Boolean         = false,
     val fuelPriceMode:        FuelPriceMode   = FuelPriceMode.MANUAL,
     val manualFuelPrice:      Float           = 1.50f,   // per litre (L100KM) or per gallon (MPG_US)
     val eiaApiKey:            String          = "",
