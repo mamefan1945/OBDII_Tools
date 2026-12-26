@@ -111,6 +111,7 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                     } else {
                         manager.startObservingDevicePresence(selectedDevice.address)
                     }
+                    viewModel.setAutoConnectToLastAdapter(true)
                     viewModel.setAutoLaunchOnAdapterPresence(true)
                 }
             }
