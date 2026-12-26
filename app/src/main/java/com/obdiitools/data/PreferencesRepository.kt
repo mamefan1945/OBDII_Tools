@@ -29,6 +29,10 @@ class PreferencesRepository @Inject constructor(
         val ALERT_BATTERY   = floatPreferencesKey("alert_battery_min_v")
         val ALERT_RPM       = intPreferencesKey("alert_rpm_max")
         val KEEP_SCREEN_ON       = booleanPreferencesKey("keep_screen_on")
+        val AUTO_CONNECT_LAST_ADAPTER = booleanPreferencesKey("auto_connect_last_adapter")
+        val LAST_ADAPTER_ADDRESS = stringPreferencesKey("last_adapter_address")
+        val LAST_ADAPTER_NAME = stringPreferencesKey("last_adapter_name")
+        val LAST_ADAPTER_IS_BLE = booleanPreferencesKey("last_adapter_is_ble")
         val FUEL_PRICE_MODE      = stringPreferencesKey("fuel_price_mode")
         val MANUAL_FUEL_PRICE    = floatPreferencesKey("manual_fuel_price")
         val EIA_API_KEY          = stringPreferencesKey("eia_api_key")
@@ -51,6 +55,10 @@ class PreferencesRepository @Inject constructor(
                 rpmMax      = prefs[Keys.ALERT_RPM]      ?: 6500,
             ),
             keepScreenOn          = prefs[Keys.KEEP_SCREEN_ON] ?: false,
+            autoConnectToLastAdapter = prefs[Keys.AUTO_CONNECT_LAST_ADAPTER] ?: false,
+            lastAdapterAddress    = prefs[Keys.LAST_ADAPTER_ADDRESS],
+            lastAdapterName       = prefs[Keys.LAST_ADAPTER_NAME],
+            lastAdapterIsBle      = prefs[Keys.LAST_ADAPTER_IS_BLE] ?: false,
             fuelPriceMode         = prefs[Keys.FUEL_PRICE_MODE]?.let { runCatching { FuelPriceMode.valueOf(it) }.getOrNull() } ?: FuelPriceMode.MANUAL,
             manualFuelPrice       = prefs[Keys.MANUAL_FUEL_PRICE] ?: 1.50f,
             eiaApiKey             = prefs[Keys.EIA_API_KEY] ?: "",
@@ -94,6 +102,18 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setKeepScreenOn(enabled: Boolean) {
         dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setAutoConnectToLastAdapter(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_CONNECT_LAST_ADAPTER] = enabled }
+    }
+
+    suspend fun setLastUsedAdapter(name: String, address: String, isBle: Boolean) {
+        dataStore.edit {
+            it[Keys.LAST_ADAPTER_NAME] = name
+            it[Keys.LAST_ADAPTER_ADDRESS] = address
+            it[Keys.LAST_ADAPTER_IS_BLE] = isBle
+        }
     }
 
     suspend fun setFuelPriceMode(mode: FuelPriceMode) {
