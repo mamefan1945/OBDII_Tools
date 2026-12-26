@@ -47,6 +47,7 @@ class OBDAdapterPresenceService : CompanionDeviceService() {
             val prefs = runCatching { preferencesRepository.userPreferences.first() }.getOrNull() ?: return@launch
             if (!prefs.autoLaunchOnAdapterPresence) return@launch
             withContext(Dispatchers.Main) {
+                showLaunchNotification()
                 val intent = Intent(this@OBDAdapterPresenceService, MainActivity::class.java).apply {
                     action = ACTION_ADAPTER_DETECTED
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -70,7 +71,10 @@ class OBDAdapterPresenceService : CompanionDeviceService() {
         }
         val pendingIntent = PendingIntent.getActivity(
             this, 4102,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(this, MainActivity::class.java).apply {
+                action = ACTION_ADAPTER_DETECTED
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         manager.notify(
