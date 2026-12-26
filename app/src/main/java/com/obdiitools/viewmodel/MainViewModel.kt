@@ -40,6 +40,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -168,6 +169,28 @@ class MainViewModel @Inject constructor(
                 }
             }
         }
+        viewModelScope.launch { attemptAutoConnectToLastAdapter() }
+    }
+
+    private suspend fun attemptAutoConnectToLastAdapter() {
+        if (autoConnectAttempted) return
+        autoConnectAttempted = true
+        val prefs = prefsRepository.userPreferences.first()
+        val address = prefs.lastAdapterAddress?.takeIf { it.isNotBlank() } ?: return
+        if (!prefs.autoConnectToLastAdapter || !scanner.isBluetoothEnabled) return
+        if (repository.connectionState.value !is ConnectionState.Disconnected) return
+        runCatching {
+            val device = scanner.getRemoteDevice(address) ?: return
+            startForegroundService()
+            repository.connect(
+                BluetoothDeviceInfo(
+                    name = prefs.lastAdapterName ?: "OBD adapter",
+                    address = device.address,
+                    isPaired = device.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED,
+                    isBle = prefs.lastAdapterIsBle,
+                )
+            )
+        }
     }
 
     val customPids: StateFlow<List<CustomPidDefinition>> = customPidRepository.customPids
@@ -187,6 +210,7 @@ class MainViewModel @Inject constructor(
     val bleScanError: StateFlow<String?> = _bleScanError
 
     private var bleScanJob: Job? = null
+    @Volatile private var autoConnectAttempted = false
 
     fun startBleScan() {
         bleScanJob?.cancel()
@@ -268,6 +292,13 @@ class MainViewModel @Inject constructor(
 
     fun setKeepScreenOn(enabled: Boolean) {
         viewModelScope.launch { prefsRepository.setKeepScreenOn(enabled) }
+    }
+
+    fun setAutoConnectToLastAdapter(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepository.setAutoConnectToLastAdapter(enabled)
+            if (enabled) attemptAutoConnectToLastAdapter()
+        }
     }
 
     fun setFuelPriceMode(mode: FuelPriceMode) {
