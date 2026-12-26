@@ -300,6 +300,9 @@ class MainViewModel @Inject constructor(
             if (enabled) attemptAutoConnectToLastAdapter()
         }
     }
+    fun setAutoLaunchOnAdapterPresence(enabled: Boolean) {
+        viewModelScope.launch { prefsRepository.setAutoLaunchOnAdapterPresence(enabled) }
+    }
 
     fun setFuelPriceMode(mode: FuelPriceMode) {
         viewModelScope.launch { prefsRepository.setFuelPriceMode(mode) }
