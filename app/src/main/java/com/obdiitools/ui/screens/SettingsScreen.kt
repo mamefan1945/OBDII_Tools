@@ -1,6 +1,19 @@
 package com.obdiitools.ui.screens
 
 import android.content.Intent
+import android.app.Activity
+import android.bluetooth.BluetoothDevice
+import android.companion.AssociationRequest
+import android.companion.BluetoothDeviceFilter
+import android.companion.CompanionDeviceManager
+import android.companion.ObservingDevicePresenceRequest
+import android.content.IntentSender
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import java.util.regex.Pattern
 import android.net.Uri
 import com.obdiitools.BuildConfig
 import java.text.SimpleDateFormat
@@ -75,6 +88,49 @@ import com.obdiitools.viewmodel.MainViewModel
 @Composable
 fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit = {}, onNavigateToLogcat: () -> Unit = {}) {
     val prefs by viewModel.userPreferences.collectAsState()
+    val context = LocalContext.current
+    val companionPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val selectedDevice = if (Build.VERSION.SDK_INT >= 33) {
+                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE, BluetoothDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                result.data?.getParcelableExtra<BluetoothDevice>(CompanionDeviceManager.EXTRA_DEVICE)
+            }
+            val expectedAddress = prefs.lastAdapterAddress
+            if (selectedDevice != null && (expectedAddress.isNullOrBlank() || selectedDevice.address.equals(expectedAddress, ignoreCase = true))) {
+                val manager = context.getSystemService(CompanionDeviceManager::class.java)
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        val association = manager.myAssociations.firstOrNull { it.deviceMacAddress?.address.equals(selectedDevice.address, ignoreCase = true) }
+                        if (association != null) {
+                            manager.startObservingDevicePresence(ObservingDevicePresenceRequest.Builder().setAssociationId(association.id).build())
+                        } else {
+                            manager.startObservingDevicePresence(selectedDevice.address)
+                        }
+                    } else {
+                        manager.startObservingDevicePresence(selectedDevice.address)
+                    }
+                    viewModel.setAutoLaunchOnAdapterPresence(true)
+                }
+            }
+        }
+    }
+    fun registerAdapterForAutoLaunch() {
+        val manager = context.getSystemService(CompanionDeviceManager::class.java)
+        val namePattern = prefs.lastAdapterName?.let { Pattern.compile(Pattern.quote(it)) } ?: Pattern.compile(".*")
+        val request = AssociationRequest.Builder()
+            .addDeviceFilter(BluetoothDeviceFilter.Builder().setNamePattern(namePattern).build())
+            .build()
+        manager.associate(request, ContextCompat.getMainExecutor(context), object : CompanionDeviceManager.Callback() {
+            override fun onDeviceFound(chooserLauncher: IntentSender) {
+                companionPickerLauncher.launch(IntentSenderRequest.Builder(chooserLauncher).build())
+            }
+            override fun onFailure(error: CharSequence?) {
+                viewModel.setAutoLaunchOnAdapterPresence(false)
+            }
+        })
+    }
 
     Box(
         modifier = Modifier
@@ -340,8 +396,32 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 )
             }
 
-            // Display behaviour
-            SettingsSection(label = "DISPLAY", accentColor = NeonCyan) {
+            // Automatic launch when the OBD adapter is nearby
+            SettingsSection(label = "AUTO-LAUNCH", accentColor = NeonGreen) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Launch when adapter is nearby", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary)
+                        Text("Detect the saved adapter in the background and open OBDII Tools.", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary)
+                    }
+                    Switch(
+                        checked = prefs.autoLaunchOnAdapterPresence,
+                        onCheckedChange = { enabled ->
+                            if (enabled) registerAdapterForAutoLaunch() else viewModel.setAutoLaunchOnAdapterPresence(false)
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen, checkedTrackColor = NeonGreen.copy(alpha = 0.35f), uncheckedThumbColor = TextSecondary, uncheckedTrackColor = SurfaceBorder),
+                    )
+                }
+                Text(
+                    if (prefs.autoLaunchOnAdapterPresence) "Adapter presence monitoring is enabled." else "Enable this, then select your OBD adapter in Android's device picker.",
+                    fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary,
+                )
+            }
+
+            // Display behaviour            SettingsSection(label = "DISPLAY", accentColor = NeonCyan) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
