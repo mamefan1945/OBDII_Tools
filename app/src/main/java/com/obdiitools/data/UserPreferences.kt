@@ -17,6 +17,7 @@ data class UserPreferences(
     val alertThresholds:      AlertThresholds = AlertThresholds(),
     val keepScreenOn:         Boolean         = false,
     val autoConnectToLastAdapter: Boolean     = false,
+    val autoLaunchOnAdapterPresence: Boolean  = false,
     val lastAdapterAddress:   String?         = null,
     val lastAdapterName:      String?         = null,
     val lastAdapterIsBle:     Boolean         = false,
