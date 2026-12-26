@@ -1,6 +1,7 @@
 package com.obdiitools
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -58,6 +59,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.obdiitools.ui.screens.BluetoothScreen
+import com.obdiitools.bluetooth.OBDAdapterPresenceService
 import com.obdiitools.ui.screens.CanMonitorScreen
 import com.obdiitools.ui.screens.DiagnosticsScreen
 import com.obdiitools.ui.screens.CVTScreen
@@ -104,8 +106,15 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == OBDAdapterPresenceService.ACTION_ADAPTER_DETECTED) {
+            viewModel.onAdapterPresenceDetected()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
