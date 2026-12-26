@@ -174,13 +174,13 @@ class MainViewModel @Inject constructor(
 
     private suspend fun attemptAutoConnectToLastAdapter() {
         if (autoConnectAttempted) return
-        autoConnectAttempted = true
         val prefs = prefsRepository.userPreferences.first()
         val address = prefs.lastAdapterAddress?.takeIf { it.isNotBlank() } ?: return
         if (!prefs.autoConnectToLastAdapter || !scanner.isBluetoothEnabled) return
         if (repository.connectionState.value !is ConnectionState.Disconnected) return
+        val device = scanner.getRemoteDevice(address) ?: return
+        autoConnectAttempted = true
         runCatching {
-            val device = scanner.getRemoteDevice(address) ?: return
             startForegroundService()
             repository.connect(
                 BluetoothDeviceInfo(
