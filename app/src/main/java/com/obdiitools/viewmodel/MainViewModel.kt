@@ -172,6 +172,11 @@ class MainViewModel @Inject constructor(
         viewModelScope.launch { attemptAutoConnectToLastAdapter() }
     }
 
+    fun onAdapterPresenceDetected() {
+        autoConnectAttempted = false
+        viewModelScope.launch { attemptAutoConnectToLastAdapter() }
+    }
+
     private suspend fun attemptAutoConnectToLastAdapter() {
         if (autoConnectAttempted) return
         val prefs = prefsRepository.userPreferences.first()
