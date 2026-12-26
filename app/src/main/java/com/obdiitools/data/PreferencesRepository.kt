@@ -30,6 +30,7 @@ class PreferencesRepository @Inject constructor(
         val ALERT_RPM       = intPreferencesKey("alert_rpm_max")
         val KEEP_SCREEN_ON       = booleanPreferencesKey("keep_screen_on")
         val AUTO_CONNECT_LAST_ADAPTER = booleanPreferencesKey("auto_connect_last_adapter")
+        val AUTO_LAUNCH_ON_ADAPTER_PRESENCE = booleanPreferencesKey("auto_launch_on_adapter_presence")
         val LAST_ADAPTER_ADDRESS = stringPreferencesKey("last_adapter_address")
         val LAST_ADAPTER_NAME = stringPreferencesKey("last_adapter_name")
         val LAST_ADAPTER_IS_BLE = booleanPreferencesKey("last_adapter_is_ble")
@@ -56,6 +57,7 @@ class PreferencesRepository @Inject constructor(
             ),
             keepScreenOn          = prefs[Keys.KEEP_SCREEN_ON] ?: false,
             autoConnectToLastAdapter = prefs[Keys.AUTO_CONNECT_LAST_ADAPTER] ?: false,
+            autoLaunchOnAdapterPresence = prefs[Keys.AUTO_LAUNCH_ON_ADAPTER_PRESENCE] ?: false,
             lastAdapterAddress    = prefs[Keys.LAST_ADAPTER_ADDRESS],
             lastAdapterName       = prefs[Keys.LAST_ADAPTER_NAME],
             lastAdapterIsBle      = prefs[Keys.LAST_ADAPTER_IS_BLE] ?: false,
@@ -106,6 +108,9 @@ class PreferencesRepository @Inject constructor(
 
     suspend fun setAutoConnectToLastAdapter(enabled: Boolean) {
         dataStore.edit { it[Keys.AUTO_CONNECT_LAST_ADAPTER] = enabled }
+    }
+    suspend fun setAutoLaunchOnAdapterPresence(enabled: Boolean) {
+        dataStore.edit { it[Keys.AUTO_LAUNCH_ON_ADAPTER_PRESENCE] = enabled }
     }
 
     suspend fun setLastUsedAdapter(name: String, address: String, isBle: Boolean) {
