@@ -1416,6 +1416,7 @@ class OBDRepository @Inject constructor(
                     // The VIN observer runs on Connected; publish only after the session exists.
                     activeDeviceAddress = deviceInfo.address
                     activeDeviceIsBle = deviceInfo.isBle
+                    preferencesRepository.setLastUsedAdapter(deviceInfo.name, deviceInfo.address, deviceInfo.isBle)
                     _connectionState.value = ConnectionState.Connected(deviceInfo.name, deviceInfo.address)
                     startPolling()
                     if (isNissanVehicle) startNissanCvt7SessionPolling()
