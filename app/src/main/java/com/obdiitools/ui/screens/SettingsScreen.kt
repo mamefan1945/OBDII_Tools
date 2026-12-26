@@ -316,6 +316,30 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 }
             }
 
+            // Bluetooth connection
+            SettingsSection(label = "CONNECTION", accentColor = NeonGreen) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Auto-connect to Last Adapter", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = TextPrimary)
+                        Text("Reconnect automatically when OBDII Tools opens.", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary)
+                    }
+                    Switch(
+                        checked = prefs.autoConnectToLastAdapter,
+                        onCheckedChange = { viewModel.setAutoConnectToLastAdapter(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen, checkedTrackColor = NeonGreen.copy(alpha = 0.35f), uncheckedThumbColor = TextSecondary, uncheckedTrackColor = SurfaceBorder),
+                    )
+                }
+                Text(
+                    prefs.lastAdapterName?.let { "Last adapter: " + it + " (" + (if (prefs.lastAdapterIsBle) "BLE" else "Bluetooth Classic") + ")" }
+                        ?: "Connect to an adapter once to save it here.",
+                    fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary,
+                )
+            }
+
             // Display behaviour
             SettingsSection(label = "DISPLAY", accentColor = NeonCyan) {
                 Row(
