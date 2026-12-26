@@ -4,11 +4,14 @@ import android.content.Intent
 import android.app.Activity
 import android.bluetooth.BluetoothDevice
 import android.companion.AssociationRequest
+import android.companion.AssociationInfo
 import android.companion.BluetoothDeviceFilter
 import android.companion.CompanionDeviceManager
 import android.companion.ObservingDevicePresenceRequest
 import android.content.IntentSender
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -89,32 +92,32 @@ import com.obdiitools.viewmodel.MainViewModel
 fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit = {}, onNavigateToLogcat: () -> Unit = {}) {
     val prefs by viewModel.userPreferences.collectAsState()
     val context = LocalContext.current
+    fun registerPresence(address: String?, associationId: Int? = null) {
+        val expectedAddress = prefs.lastAdapterAddress
+        if (address.isNullOrBlank() || (!expectedAddress.isNullOrBlank() && !address.equals(expectedAddress, ignoreCase = true))) return
+        val manager = context.getSystemService(CompanionDeviceManager::class.java)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 36 && associationId != null) {
+                manager.startObservingDevicePresence(ObservingDevicePresenceRequest.Builder().setAssociationId(associationId).build())
+            } else {
+                manager.startObservingDevicePresence(address)
+            }
+            viewModel.setAutoConnectToLastAdapter(true)
+            viewModel.setAutoLaunchOnAdapterPresence(true)
+        }
+    }
     val companionPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            val association = if (Build.VERSION.SDK_INT >= 33) {
+                result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_ASSOCIATION, AssociationInfo::class.java)
+            } else null
             val selectedDevice = if (Build.VERSION.SDK_INT >= 33) {
                 result.data?.getParcelableExtra(CompanionDeviceManager.EXTRA_DEVICE, BluetoothDevice::class.java)
             } else {
                 @Suppress("DEPRECATION")
                 result.data?.getParcelableExtra<BluetoothDevice>(CompanionDeviceManager.EXTRA_DEVICE)
             }
-            val expectedAddress = prefs.lastAdapterAddress
-            if (selectedDevice != null && (expectedAddress.isNullOrBlank() || selectedDevice.address.equals(expectedAddress, ignoreCase = true))) {
-                val manager = context.getSystemService(CompanionDeviceManager::class.java)
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= 36) {
-                        val association = manager.myAssociations.firstOrNull { it.deviceMacAddress?.address.equals(selectedDevice.address, ignoreCase = true) }
-                        if (association != null) {
-                            manager.startObservingDevicePresence(ObservingDevicePresenceRequest.Builder().setAssociationId(association.id).build())
-                        } else {
-                            manager.startObservingDevicePresence(selectedDevice.address)
-                        }
-                    } else {
-                        manager.startObservingDevicePresence(selectedDevice.address)
-                    }
-                    viewModel.setAutoConnectToLastAdapter(true)
-                    viewModel.setAutoLaunchOnAdapterPresence(true)
-                }
-            }
+            registerPresence(association?.deviceMacAddress?.address ?: selectedDevice?.address ?: prefs.lastAdapterAddress, association?.id)
         }
     }
     fun registerAdapterForAutoLaunch() {
@@ -123,14 +126,27 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
         val request = AssociationRequest.Builder()
             .addDeviceFilter(BluetoothDeviceFilter.Builder().setNamePattern(namePattern).build())
             .build()
-        manager.associate(request, ContextCompat.getMainExecutor(context), object : CompanionDeviceManager.Callback() {
+        val callback = object : CompanionDeviceManager.Callback() {
+            override fun onAssociationPending(intentSender: IntentSender) {
+                companionPickerLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+            }
+            @Suppress("DEPRECATION")
             override fun onDeviceFound(chooserLauncher: IntentSender) {
                 companionPickerLauncher.launch(IntentSenderRequest.Builder(chooserLauncher).build())
+            }
+            override fun onAssociationCreated(associationInfo: AssociationInfo) {
+                registerPresence(associationInfo.deviceMacAddress?.address ?: prefs.lastAdapterAddress, associationInfo.id)
             }
             override fun onFailure(error: CharSequence?) {
                 viewModel.setAutoLaunchOnAdapterPresence(false)
             }
-        })
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            manager.associate(request, ContextCompat.getMainExecutor(context), callback)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.associate(request, callback, Handler(Looper.getMainLooper()))
+        }
     }
 
     Box(
