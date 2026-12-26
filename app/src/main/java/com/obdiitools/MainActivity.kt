@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == OBDAdapterPresenceService.ACTION_ADAPTER_DETECTED) {
+            getSystemService(android.app.NotificationManager::class.java).cancel(4102)
             viewModel.onAdapterPresenceDetected()
         }
     }
@@ -117,6 +118,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.action == OBDAdapterPresenceService.ACTION_ADAPTER_DETECTED) {
+            getSystemService(android.app.NotificationManager::class.java).cancel(4102)
+        }
 
         setContent {
             OBDIITheme {
