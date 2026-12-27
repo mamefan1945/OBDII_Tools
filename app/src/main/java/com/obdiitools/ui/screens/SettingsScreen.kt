@@ -94,6 +94,8 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
     val prefs by viewModel.userPreferences.collectAsState()
     val context = LocalContext.current
     fun registerPresence(address: String?, associationId: Int? = null) {
+        // Companion-device presence APIs are available only on Android 12+.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val expectedAddress = prefs.lastAdapterAddress
         if (address.isNullOrBlank() || (!expectedAddress.isNullOrBlank() && !address.equals(expectedAddress, ignoreCase = true))) return
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
