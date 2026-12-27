@@ -79,6 +79,25 @@ object NissanCvt7Protocol {
     }
 
     /**
+     * Nissan chassis ECUs use model-specific response IDs rather than the
+     * powertrain +8 convention. These pairs are from the app's confirmed
+     * Nissan chassis ECU routing table (e.g. ABS 740 -> 760).
+     */
+    fun chassisResponseAddressForRequest(requestAddress: String): String? {
+        val normalized = requestAddress.uppercase()
+        if (!normalized.matches(Regex("^[0-9A-F]{3}$"))) return null
+        return when (normalized) {
+            "740" -> "760" // ABS actuator
+            "745" -> "765" // BCM
+            "73F" -> "761" // VDC/stability
+            "723" -> "735" // Intelligent brake assist
+            "70E" -> "70F" // e-ACT brake controller
+            "7B0" -> "7B8" // Electronically controlled brake system
+            else -> responseAddressForRequest(normalized)
+        }
+    }
+
+    /**
      * Read-only speed candidates transcribed from Car Scanner's 2019+ Nissan
      * Versa N18 CVT profile. They are TCM Mode 22 DIDs at 7E1 -> 7E9 and each
      * returns one unsigned km/h byte. This profile is not a 2016 Sentra profile,
