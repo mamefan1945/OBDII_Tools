@@ -59,7 +59,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.obdiitools.ui.screens.BluetoothScreen
-import com.obdiitools.bluetooth.OBDAdapterPresenceService
+import com.obdiitools.bluetooth.ACTION_ADAPTER_DETECTED
 import com.obdiitools.ui.screens.CanMonitorScreen
 import com.obdiitools.ui.screens.DiagnosticsScreen
 import com.obdiitools.ui.screens.CVTScreen
@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == OBDAdapterPresenceService.ACTION_ADAPTER_DETECTED) {
+        if (intent.action == ACTION_ADAPTER_DETECTED) {
             getSystemService(android.app.NotificationManager::class.java).cancel(4102)
             viewModel.onAdapterPresenceDetected()
         }
