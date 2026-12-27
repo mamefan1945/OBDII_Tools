@@ -365,12 +365,16 @@ class CVTViewModel @Inject constructor(
 
     private fun toCvtData(sample: NissanCvt7LiveData): CVTData {
         fun measured(value: Float) = CVTReading(value, CVTDataSource.SENSOR)
+        val validatedSlip = com.obdiitools.obd.NissanCvt7Protocol.validatedSlipRpm(sample.slipRpm)
         return CVTData(
             speedKph = cvtReading(sample.vehicleSpeedKph),
             tcmByte6Raw = cvtReading(sample.auxiliaryByte6Raw),
             engineRpm = cvtReading(sample.engineRpm),
             inputShaftRpm = CVTReading(null, CVTDataSource.UNAVAILABLE),
-            slipRpm = CVTReading(sample.slipRpm, CVTDataSource.SENSOR),
+            slipRpm = CVTReading(
+                validatedSlip,
+                if (validatedSlip != null) CVTDataSource.SENSOR else CVTDataSource.UNAVAILABLE,
+            ),
             lockupState = CVTReading(LockupState.UNKNOWN, CVTDataSource.UNAVAILABLE),
             cvtTempC = cvtReading(sample.fluidTemperatureC),
             cvtRatio = measured(sample.gearRatio),
