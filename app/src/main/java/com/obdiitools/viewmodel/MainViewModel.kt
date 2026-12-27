@@ -1,6 +1,10 @@
 package com.obdiitools.viewmodel
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -179,6 +183,10 @@ class MainViewModel @Inject constructor(
 
     private suspend fun attemptAutoConnectToLastAdapter() {
         if (autoConnectAttempted) return
+        // BluetoothDevice access on Android 12+ requires the runtime CONNECT grant.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+        ) return
         val prefs = prefsRepository.userPreferences.first()
         val address = prefs.lastAdapterAddress?.takeIf { it.isNotBlank() } ?: return
         if (!prefs.autoConnectToLastAdapter || !scanner.isBluetoothEnabled) return
