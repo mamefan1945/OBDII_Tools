@@ -574,8 +574,8 @@ class OBDRepository @Inject constructor(
      */
     suspend fun probeNissanLocalIdentifiers(
         ecuAddress: String,
-        onProgress: (done: Int, total: Int) -> Unit,
         onResult: (row: String) -> Unit = {},
+        onProgress: (done: Int, total: Int) -> Unit,
     ): List<String> {
         val conn = connection ?: return emptyList()
         if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$"))) return emptyList()
