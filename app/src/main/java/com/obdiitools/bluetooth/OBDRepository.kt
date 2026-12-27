@@ -575,6 +575,7 @@ class OBDRepository @Inject constructor(
     suspend fun probeNissanLocalIdentifiers(
         ecuAddress: String,
         onProgress: (done: Int, total: Int) -> Unit,
+        onResult: (row: String) -> Unit = {},
     ): List<String> {
         val conn = connection ?: return emptyList()
         if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$"))) return emptyList()
@@ -598,7 +599,12 @@ class OBDRepository @Inject constructor(
                         negativeMatch != null -> "NRC ${negativeMatch.groupValues[1]}"
                         else -> "NO RESPONSE"
                     }
-                    hits.add("21$id | $result | $raw")
+                    val row = "21$id | $result | $raw"
+                    hits.add(row)
+                    // Persist each identifier immediately. A long sweep can be
+                    // interrupted by a vehicle disconnect or app lifecycle event;
+                    // waiting until all 256 requests finish would lose every result.
+                    onResult(row)
                     onProgress(identifier + 1, 256)
                 }
             } finally {
