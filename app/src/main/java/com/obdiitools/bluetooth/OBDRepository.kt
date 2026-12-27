@@ -582,6 +582,7 @@ class OBDRepository @Inject constructor(
         return conn.withTransaction {
             val tx = this
             val hits = mutableListOf<String>()
+            var diagnosticSessionEntered = false
             try {
                 val requestAddress = ecuAddress.uppercase()
                 val responseAddress = com.obdiitools.obd.NissanCvt7Protocol
@@ -592,6 +593,14 @@ class OBDRepository @Inject constructor(
                 // ID before transmitting, or valid ABS replies (740 -> 760) vanish.
                 tx.query("ATCRA $responseAddress", 400)
                 tx.query("ATSH $requestAddress", 400)
+                // The ABS identification probe already confirmed Nissan's C0
+                // diagnostic session on this ECU. Mode 21 live-data reads can be
+                // session-gated, so enter it before sweeping and restore default
+                // session on exit. This does not alter coding or actuator state.
+                val sessionReply = tx.queryLines("10C0", 1500)
+                diagnosticSessionEntered = sessionReply.any { line ->
+                    line.replace(Regex("[^0-9A-Fa-f]"), "").uppercase().contains("50C0")
+                }
                 for (identifier in 0x00..0xFF) {
                     val id = "%02X".format(identifier)
                     val lines = tx.queryLines("21$id", 350)
@@ -617,6 +626,9 @@ class OBDRepository @Inject constructor(
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
+                    if (diagnosticSessionEntered) {
+                        runCatching { tx.queryLines("1081", 1200) }
+                    }
                     runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
