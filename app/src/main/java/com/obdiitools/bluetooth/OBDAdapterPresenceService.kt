@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
+const val ACTION_ADAPTER_DETECTED = "com.obdiitools.ACTION_ADAPTER_DETECTED"
+
 @AndroidEntryPoint
 @RequiresApi(Build.VERSION_CODES.S)
 class OBDAdapterPresenceService : CompanionDeviceService() {
@@ -95,7 +97,4 @@ class OBDAdapterPresenceService : CompanionDeviceService() {
         super.onDestroy()
     }
 
-    companion object {
-        const val ACTION_ADAPTER_DETECTED = "com.obdiitools.ACTION_ADAPTER_DETECTED"
-    }
 }
