@@ -583,7 +583,15 @@ class OBDRepository @Inject constructor(
             val tx = this
             val hits = mutableListOf<String>()
             try {
-                tx.query("ATSH ${ecuAddress.uppercase()}", 400)
+                val requestAddress = ecuAddress.uppercase()
+                val responseAddress = com.obdiitools.obd.NissanCvt7Protocol
+                    .chassisResponseAddressForRequest(requestAddress)
+                    ?: throw IllegalArgumentException("Unsupported Nissan ECU request address: 0x$requestAddress")
+                // The adapter may still be filtering the engine ECU response ID
+                // (7E8) after normal polling. Select the paired chassis response
+                // ID before transmitting, or valid ABS replies (740 -> 760) vanish.
+                tx.query("ATCRA $responseAddress", 400)
+                tx.query("ATSH $requestAddress", 400)
                 for (identifier in 0x00..0xFF) {
                     val id = "%02X".format(identifier)
                     val lines = tx.queryLines("21$id", 350)
