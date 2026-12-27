@@ -65,6 +65,13 @@ object NissanCvt7Protocol {
     private const val REQUIRED_RESPONSE_BYTES = 83
 
     /**
+     * The Sentra CVT7 reports -127/127 as endpoint/sentinel values in the
+     * slip byte during otherwise normal captures. Do not present those as
+     * measured RPM; preserve the raw value in the decoded sample for diagnosis.
+     */
+    fun validatedSlipRpm(raw: Int): Int? = raw.takeUnless { it == -127 || it == 127 }
+
+    /**
      * Derive the normal 11-bit CAN response ID for a physical diagnostic
      * request ID. Nissan powertrain requests use the paired +8 response ID
      * (for example 7E1 -> 7E9); manufacturer-specific 0x700-0x77F pairs
