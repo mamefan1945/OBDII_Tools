@@ -120,7 +120,12 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 @Suppress("DEPRECATION")
                 result.data?.getParcelableExtra<BluetoothDevice>(CompanionDeviceManager.EXTRA_DEVICE)
             }
-            registerPresence(association?.deviceMacAddress?.toString() ?: selectedDevice?.address ?: prefs.lastAdapterAddress, association?.id)
+            val associatedAddress = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                association?.deviceMacAddress?.toString()
+            } else {
+                selectedDevice?.address
+            }
+            registerPresence(associatedAddress ?: selectedDevice?.address ?: prefs.lastAdapterAddress, association?.id)
         }
     }
     fun registerAdapterForAutoLaunch() {
