@@ -8,6 +8,16 @@ import org.junit.Test
 
 class NissanCvt7ProtocolTest {
     @Test
+    fun rejectsKnownSentinelEndpointsForSlipButKeepsRealMeasurements() {
+        assertEquals(-126, NissanCvt7Protocol.validatedSlipRpm(-126))
+        assertEquals(-4, NissanCvt7Protocol.validatedSlipRpm(-4))
+        assertEquals(0, NissanCvt7Protocol.validatedSlipRpm(0))
+        assertEquals(126, NissanCvt7Protocol.validatedSlipRpm(126))
+        assertNull(NissanCvt7Protocol.validatedSlipRpm(-127))
+        assertNull(NissanCvt7Protocol.validatedSlipRpm(127))
+    }
+
+    @Test
     fun mapsNissanPhysicalRequestIdsToPairedResponseIds() {
         assertEquals("7E9", NissanCvt7Protocol.responseAddressForRequest("7E1"))
         assertEquals("75A", NissanCvt7Protocol.responseAddressForRequest("752"))
