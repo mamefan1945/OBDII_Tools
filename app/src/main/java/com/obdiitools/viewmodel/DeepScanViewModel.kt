@@ -921,24 +921,27 @@ class DeepScanViewModel @Inject constructor(
                 if (!kotlin.coroutines.coroutineContext.isActive) {
                     throw CancellationException("Nissan ABS Mode 21 sweep cancelled")
                 }
-                val rows = repository.probeNissanLocalIdentifiers(address) { done, total ->
-                    _scanState.value = _scanState.value.copy(
-                        phase = "Nissan ABS/stability Mode 21 — 0x" + address + " (" + done + "/" + total + ")",
-                        progress = done to total,
-                    )
-                }
-                rows.forEach { row ->
-                    val fields = row.split(" | ", limit = 3)
-                    val command = fields.getOrNull(0).orEmpty()
-                    val status = fields.getOrNull(1).orEmpty()
-                    val raw = fields.getOrNull(2).orEmpty()
-                    sessionRepository.recordDiagnosticPayload(
-                        "NISSAN_ABS_MODE21_RAW",
-                        "request_ecu=0x" + address + "; command=" + command +
-                            "; status=" + status + "; captured_at_ms=" + System.currentTimeMillis(),
-                        raw,
-                    )
-                }
+                repository.probeNissanLocalIdentifiers(
+                    ecuAddress = address,
+                    onProgress = { done, total ->
+                        _scanState.value = _scanState.value.copy(
+                            phase = "Nissan ABS/stability Mode 21 — 0x" + address + " (" + done + "/" + total + ")",
+                            progress = done to total,
+                        )
+                    },
+                    onResult = { row ->
+                        val fields = row.split(" | ", limit = 3)
+                        val command = fields.getOrNull(0).orEmpty()
+                        val status = fields.getOrNull(1).orEmpty()
+                        val raw = fields.getOrNull(2).orEmpty()
+                        sessionRepository.recordDiagnosticPayload(
+                            "NISSAN_ABS_MODE21_RAW",
+                            "request_ecu=0x" + address + "; command=" + command +
+                                "; status=" + status + "; captured_at_ms=" + System.currentTimeMillis(),
+                            raw,
+                        )
+                    },
+                )
             }
         } finally {
             _scanState.value = _scanState.value.copy(progress = null)
