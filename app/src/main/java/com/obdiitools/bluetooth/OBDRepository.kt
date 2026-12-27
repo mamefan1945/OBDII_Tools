@@ -1722,11 +1722,16 @@ class OBDRepository @Inject constructor(
     ): com.obdiitools.obd.CVTData {
         fun measured(value: Float) =
             com.obdiitools.obd.CVTReading(value, com.obdiitools.obd.CVTDataSource.SENSOR)
+        val validatedSlip = com.obdiitools.obd.NissanCvt7Protocol.validatedSlipRpm(sample.slipRpm)
         return com.obdiitools.obd.CVTData(
             speedKph = com.obdiitools.obd.CVTReading(sample.vehicleSpeedKph),
             engineRpm = com.obdiitools.obd.CVTReading(sample.engineRpm),
             inputShaftRpm = com.obdiitools.obd.CVTReading(null),
-            slipRpm = com.obdiitools.obd.CVTReading(sample.slipRpm, com.obdiitools.obd.CVTDataSource.SENSOR),
+            slipRpm = com.obdiitools.obd.CVTReading(
+                validatedSlip,
+                if (validatedSlip != null) com.obdiitools.obd.CVTDataSource.SENSOR
+                else com.obdiitools.obd.CVTDataSource.UNAVAILABLE,
+            ),
             lockupState = com.obdiitools.obd.CVTReading(
                 com.obdiitools.obd.LockupState.UNKNOWN,
                 com.obdiitools.obd.CVTDataSource.UNAVAILABLE,
