@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @AndroidEntryPoint
+@RequiresApi(Build.VERSION_CODES.S)
 class OBDAdapterPresenceService : CompanionDeviceService() {
     @Inject lateinit var preferencesRepository: PreferencesRepository
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
