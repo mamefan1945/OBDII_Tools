@@ -118,7 +118,7 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 @Suppress("DEPRECATION")
                 result.data?.getParcelableExtra<BluetoothDevice>(CompanionDeviceManager.EXTRA_DEVICE)
             }
-            registerPresence(association?.deviceMacAddress?.address ?: selectedDevice?.address ?: prefs.lastAdapterAddress, association?.id)
+            registerPresence(association?.deviceMacAddress?.toString() ?: selectedDevice?.address ?: prefs.lastAdapterAddress, association?.id)
         }
     }
     fun registerAdapterForAutoLaunch() {
@@ -137,7 +137,7 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 companionPickerLauncher.launch(IntentSenderRequest.Builder(chooserLauncher).build())
             }
             override fun onAssociationCreated(associationInfo: AssociationInfo) {
-                registerPresence(associationInfo.deviceMacAddress?.address ?: prefs.lastAdapterAddress, associationInfo.id)
+                registerPresence(associationInfo.deviceMacAddress?.toString() ?: prefs.lastAdapterAddress, associationInfo.id)
             }
             override fun onFailure(error: CharSequence?) {
                 viewModel.setAutoLaunchOnAdapterPresence(false)
