@@ -139,7 +139,13 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 companionPickerLauncher.launch(IntentSenderRequest.Builder(chooserLauncher).build())
             }
             override fun onAssociationCreated(associationInfo: AssociationInfo) {
-                registerPresence(associationInfo.deviceMacAddress?.toString() ?: prefs.lastAdapterAddress, associationInfo.id)
+                // AssociationInfo.deviceMacAddress was added in API 33.
+                val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    associationInfo.deviceMacAddress?.toString()
+                } else {
+                    prefs.lastAdapterAddress
+                }
+                registerPresence(address ?: prefs.lastAdapterAddress, associationInfo.id)
             }
             override fun onFailure(error: CharSequence?) {
                 viewModel.setAutoLaunchOnAdapterPresence(false)
