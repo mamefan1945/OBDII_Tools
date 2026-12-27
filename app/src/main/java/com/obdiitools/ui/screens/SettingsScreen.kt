@@ -440,7 +440,8 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 )
             }
 
-            // Display behaviour            SettingsSection(label = "DISPLAY", accentColor = NeonCyan) {
+            // Display behaviour
+            SettingsSection(label = "DISPLAY", accentColor = NeonCyan) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
