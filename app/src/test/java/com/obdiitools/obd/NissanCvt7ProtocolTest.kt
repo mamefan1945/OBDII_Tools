@@ -16,6 +16,16 @@ class NissanCvt7ProtocolTest {
     }
 
     @Test
+    fun mapsNissanChassisEcusToTheirDocumentedResponseIds() {
+        assertEquals("760", NissanCvt7Protocol.chassisResponseAddressForRequest("740"))
+        assertEquals("761", NissanCvt7Protocol.chassisResponseAddressForRequest("73F"))
+        assertEquals("735", NissanCvt7Protocol.chassisResponseAddressForRequest("723"))
+        assertEquals("70F", NissanCvt7Protocol.chassisResponseAddressForRequest("70E"))
+        assertEquals("7B8", NissanCvt7Protocol.chassisResponseAddressForRequest("7B0"))
+        assertNull(NissanCvt7Protocol.chassisResponseAddressForRequest("XYZ"))
+    }
+
+    @Test
     fun rejectsInvalidOrUnsupportedPhysicalRequestIds() {
         assertNull(NissanCvt7Protocol.responseAddressForRequest("7E8"))
         assertNull(NissanCvt7Protocol.responseAddressForRequest("7DF"))
