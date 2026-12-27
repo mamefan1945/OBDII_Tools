@@ -574,7 +574,7 @@ class OBDRepository @Inject constructor(
      */
     suspend fun probeNissanLocalIdentifiers(
         ecuAddress: String,
-        onResult: (row: String) -> Unit = {},
+        onResult: suspend (row: String) -> Unit = {},
         onProgress: (done: Int, total: Int) -> Unit,
     ): List<String> {
         val conn = connection ?: return emptyList()
