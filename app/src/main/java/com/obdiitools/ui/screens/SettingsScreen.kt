@@ -125,7 +125,8 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
             } else {
                 selectedDevice?.address
             }
-            registerPresence(associatedAddress ?: selectedDevice?.address ?: prefs.lastAdapterAddress, association?.id)
+            val associationId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) association?.id else null
+            registerPresence(associatedAddress ?: selectedDevice?.address ?: prefs.lastAdapterAddress, associationId)
         }
     }
     fun registerAdapterForAutoLaunch() {
@@ -150,7 +151,8 @@ fun SettingsScreen(viewModel: MainViewModel, onNavigateToDiagnostics: () -> Unit
                 } else {
                     prefs.lastAdapterAddress
                 }
-                registerPresence(address ?: prefs.lastAdapterAddress, associationInfo.id)
+                val associationId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) associationInfo.id else null
+                registerPresence(address ?: prefs.lastAdapterAddress, associationId)
             }
             override fun onFailure(error: CharSequence?) {
                 viewModel.setAutoLaunchOnAdapterPresence(false)
