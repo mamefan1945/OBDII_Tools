@@ -915,6 +915,30 @@ class DeepScanViewModel @Inject constructor(
             return
         }
 
+        // ABS identifier discovery is restricted to a confirmed stationary,
+        // Parked vehicle. Never run a 256-request chassis sweep while driving.
+        val speedReading = repository.vehicleSpeed.value
+        val selector = repository.nissanCvt7Data.value.selectorPosition.value
+        val nowMs = System.currentTimeMillis()
+        val speedIsFreshAndZero = speedReading != null &&
+            speedReading.speedKph == 0 &&
+            nowMs - speedReading.capturedAtMs in 0L..3_000L
+        if (!speedIsFreshAndZero || selector != "P") {
+            val reason = "requires fresh OBD speed=0 km/h and live CVT selector=P; " +
+                "speed_kph=\${speedReading?.speedKph}; " +
+                "speed_age_ms=\${speedReading?.let { nowMs - it.capturedAtMs }}; selector=$selector"
+            _scanState.value = _scanState.value.copy(
+                phase = "Nissan ABS Mode 21 sweep skipped — vehicle must be stationary in Park",
+                progress = null,
+            )
+            sessionRepository.recordDiagnosticPayload(
+                "NISSAN_ABS_MODE21_SWEEP_SKIPPED",
+                reason,
+                reason,
+            )
+            return
+        }
+
         repository.pausePolling()
         try {
             confirmedAddresses.forEach { address ->
