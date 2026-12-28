@@ -925,8 +925,8 @@ class DeepScanViewModel @Inject constructor(
             nowMs - speedReading.capturedAtMs in 0L..3_000L
         if (!speedIsFreshAndZero || selector != "P") {
             val reason = "requires fresh OBD speed=0 km/h and live CVT selector=P; " +
-                "speed_kph=\${speedReading?.speedKph}; " +
-                "speed_age_ms=\${speedReading?.let { nowMs - it.capturedAtMs }}; selector=$selector"
+                "speed_kph=${speedReading?.speedKph}; " +
+                "speed_age_ms=${speedReading?.let { nowMs - it.capturedAtMs }}; selector=$selector"
             _scanState.value = _scanState.value.copy(
                 phase = "Nissan ABS Mode 21 sweep skipped — vehicle must be stationary in Park",
                 progress = null,
