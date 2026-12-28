@@ -129,7 +129,7 @@ class InvestigatorAiViewModel @Inject constructor(
                 while (response.functionCalls.isNotEmpty() && rounds < 5) {
                     val results = mutableListOf<FunctionResponsePart>()
                     for (call in response.functionCalls) {
-                        results += FunctionResponsePart(call.name, executeTool(call.name, call.args).toJsonObject())
+                        results += FunctionResponsePart(call.name, executeTool(call.name, call.args).toJsonObject(), call.id)
                     }
                     response = activeChat.sendMessage(content("user") {
                         results.forEach { part(it) }
