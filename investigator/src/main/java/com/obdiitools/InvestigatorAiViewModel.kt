@@ -226,14 +226,14 @@ class InvestigatorAiViewModel @Inject constructor(
         FunctionDeclaration(
             "read_mode01_pid",
             "Read one standard OBD-II Mode 01 PID from the functional OBD address. pid is exactly two hexadecimal characters, such as 0C for RPM or 0D for vehicle speed.",
-            mapOf("pid" to Schema.str("Two hexadecimal PID characters, without the 01 service prefix."))
+            mapOf("pid" to Schema.string("Two hexadecimal PID characters, without the 01 service prefix."))
         ),
         FunctionDeclaration(
             "read_uds_did",
             "Read one UDS data identifier using service 22 from a physical 11-bit ECU address. This is strictly read-only; do not request writes, session changes, security access or actuator tests.",
             mapOf(
-                "ecu_address" to Schema.str("Three hexadecimal characters, for example 740 or 7E0."),
-                "did" to Schema.str("Four hexadecimal characters identifying the data identifier.")
+                "ecu_address" to Schema.string("Three hexadecimal characters, for example 740 or 7E0."),
+                "did" to Schema.string("Four hexadecimal characters identifying the data identifier.")
             )
         )
     )
