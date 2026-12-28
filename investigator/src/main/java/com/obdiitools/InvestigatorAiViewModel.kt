@@ -220,6 +220,60 @@ class InvestigatorAiViewModel @Inject constructor(
                         "note" to "Read-only UDS data identifier request. No session changes, security access, writes, resets, actuator tests, or DTC clearing.")
                 }
             }
+            "read_mode21_identifier" -> {
+                val address = argument("ecu_address")
+                val identifier = argument("identifier")
+                val addressValue = address.toIntOrNull(16)
+                if (!address.matches(Regex("^[0-9A-F]{3}$")) ||
+                    addressValue == null || addressValue !in 0x700..0x7FF ||
+                    !identifier.matches(Regex("^[0-9A-F]{2}$"))) {
+                    mapOf("ok" to false, "error" to "Use a 3-digit 11-bit ECU address from 700–7FF and a 2-digit Mode 21 identifier.")
+                } else {
+                    mapOf("ok" to true, "ecu_address" to address, "identifier" to identifier,
+                        "raw_response" to repository.readNissanLocalIdentifier(address, identifier),
+                        "note" to "Read-only Nissan Mode 21 local-identifier request (service 21). Response is uninterpreted raw data; do not assume byte meanings or scaling without validation.")
+                }
+            }
+            "capture_mode21_identifiers" -> {
+                val address = argument("ecu_address")
+                val identifiers = argument("identifiers")
+                    .split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val durationSeconds = argument("duration_seconds").toIntOrNull()?.coerceIn(5, 120) ?: 30
+                val addressValue = address.toIntOrNull(16)
+                if (!address.matches(Regex("^[0-9A-F]{3}$")) ||
+                    addressValue == null || addressValue !in 0x700..0x7FF ||
+                    identifiers.isEmpty() || identifiers.size > 8 ||
+                    identifiers.any { !it.matches(Regex("^[0-9A-F]{2}$")) }) {
+                    mapOf("ok" to false, "error" to "Use a 3-digit 11-bit ECU address from 700–7FF and 1–8 comma-separated 2-digit Mode 21 identifiers.")
+                } else {
+                    val referenceBefore = repository.obdData.value.toString()
+                    _status.value = "Capturing Mode 21 identifiers on ECU $address for $durationSeconds s…"
+                    val rows = repository.rollingScanNissanLocalIdentifiers(
+                        address, identifiers, durationSeconds * 1000L
+                    )
+                    val maxRows = 200
+                    val maxChars = 12000
+                    var csv = rows.take(maxRows).joinToString("\n")
+                    var truncated = rows.size > maxRows
+                    if (csv.length > maxChars) {
+                        csv = csv.take(maxChars)
+                        truncated = true
+                    }
+                    mapOf(
+                        "ok" to true,
+                        "ecu_address" to address,
+                        "identifiers" to identifiers,
+                        "duration_seconds" to durationSeconds,
+                        "sample_count" to rows.size,
+                        "csv_header" to "elapsed_ms,identifier,raw_response",
+                        "csv" to csv,
+                        "truncated" to truncated,
+                        "reference_snapshot_before" to referenceBefore,
+                        "note" to "Read-only repeated Mode 21 sampling for signal discovery. Correlate changing bytes with known vehicle speed/conditions before claiming any decoder or scaling." +
+                            if (truncated) " CSV truncated to first $maxRows rows / $maxChars chars." else ""
+                    )
+                }
+            }
             else -> mapOf("ok" to false, "error" to "Tool not permitted.")
         }
     }
@@ -261,6 +315,23 @@ class InvestigatorAiViewModel @Inject constructor(
                 "ecu_address" to Schema.string("Three hexadecimal characters, for example 740 or 7E0."),
                 "did" to Schema.string("Four hexadecimal characters identifying the data identifier.")
             )
+        ),
+        FunctionDeclaration(
+            "read_mode21_identifier",
+            "Read one Nissan Mode 21 local identifier (service 0x21) from a physical 11-bit ECU address, e.g. ABS 740 or VDC 73F when hunting wheel-speed signals on a Sentra. Strictly read-only; the raw response is uninterpreted evidence, not a decoded value.",
+            mapOf(
+                "ecu_address" to Schema.string("Three hexadecimal characters, for example 740 or 73F."),
+                "identifier" to Schema.string("Two hexadecimal characters identifying the Mode 21 local identifier, without the 21 service prefix.")
+            )
+        ),
+        FunctionDeclaration(
+            "capture_mode21_identifiers",
+            "Repeatedly sample up to 8 Nissan Mode 21 local identifiers on one ECU for a set duration, returning timestamped CSV rows (elapsed_ms,identifier,raw_response). Use for signal discovery: correlate changing bytes with known vehicle speed and conditions over time, e.g. ABS 740 / VDC 73F wheel speeds. Strictly read-only. Plan captures with the user first: a passenger operates the phone, steady speeds, never ask the driver to interact while driving.",
+            mapOf(
+                "ecu_address" to Schema.string("Three hexadecimal characters, for example 740 or 73F."),
+                "identifiers" to Schema.string("Comma-separated list of 1-8 two-hexadecimal-character Mode 21 identifiers, e.g. 01,02,03."),
+                "duration_seconds" to Schema.string("Capture duration in seconds as a number from 5 to 120; default 30 if omitted or invalid.")
+            )
         )
     )
 
@@ -271,10 +342,10 @@ class InvestigatorAiViewModel @Inject constructor(
         private const val SYSTEM_INSTRUCTIONS = """
 You are the diagnostic investigator inside OBD Investigator, connected to a real vehicle through an OBD-II adapter.
 Investigate methodically using the supplied live data and read-only diagnostic tools. Ask for a live snapshot when needed.
-You may read standard Mode 01 PIDs and UDS service 22 data identifiers only. Never ask the app to send arbitrary raw commands.
+You may read standard Mode 01 PIDs, UDS service 22 data identifiers, and Nissan Mode 21 local identifiers (single reads and timed captures) only. Never ask the app to send arbitrary raw commands.
 Never perform or recommend executing writes, coding, adaptations, resets, security access, actuator tests, DTC clearing, or other state-changing ECU operations.
 Treat raw ECU responses as evidence, not decoded facts. Clearly distinguish confirmed decoding from hypotheses.
-For wheel-speed investigations, record exact ECU address, DID, raw response, vehicle conditions and repeated samples; do not guess scaling or byte order.
+For wheel-speed investigations, record exact ECU address, DID/identifier, raw response, vehicle conditions and repeated samples; do not guess scaling or byte order. Mode 21 captures on Nissan chassis ECUs (e.g. ABS 740, VDC 73F) are for signal discovery: plan each capture with the user first — a passenger operates the phone, use steady speeds and known conditions, and never ask the driver to interact with the phone while driving. Raw bytes from a capture are hypotheses until validated against known vehicle speed (e.g. Mode 01 PID 0D) across multiple speeds and conditions; never claim a decoder, byte meaning, or scaling from a single sample.
 Avoid collecting or transmitting VIN, Bluetooth addresses, or other identifying information. Keep each investigation focused and explain the next useful read-only test.
 """
     }

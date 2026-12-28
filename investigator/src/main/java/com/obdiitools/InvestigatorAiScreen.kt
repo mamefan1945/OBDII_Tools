@@ -91,7 +91,7 @@ fun InvestigatorAiScreen(viewModel: InvestigatorAiViewModel) {
                 }
             }
             Text(
-                "Vehicle tools are read-only: live snapshot, Mode 01 PID reads, and UDS service 22 DID reads. No ECU writes, resets, security access, actuator tests, or DTC clearing.",
+                "Vehicle tools are read-only: live snapshot, Mode 01 PID reads, UDS service 22 DID reads, and Nissan Mode 21 identifier reads and timed captures. No ECU writes, resets, security access, actuator tests, or DTC clearing.",
                 style = MaterialTheme.typography.bodySmall
             )
         }
