@@ -153,7 +153,7 @@ class InvestigatorAiViewModel @Inject constructor(
         return when (name) {
             "get_vehicle_snapshot" -> mapOf(
                 "ok" to true,
-                "connection" to repository.connectionState.value.toString(),
+                "connection" to "Connected",
                 "standard_obd_data" to repository.obdData.value.toString(),
                 "live_pid_values" to repository.livePidValues.value.entries
                     .take(100).associate { it.key to it.value.toString() },
