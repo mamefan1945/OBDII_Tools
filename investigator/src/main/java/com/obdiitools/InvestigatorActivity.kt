@@ -37,7 +37,8 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class InvestigatorActivity : ComponentActivity() {
-    private val mainViewModel: MainViewModel by viewModels()\n    private val aiViewModel: InvestigatorAiViewModel by viewModels()
+    private val mainViewModel: MainViewModel by viewModels()
+    private val aiViewModel: InvestigatorAiViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { OBDIITheme { InvestigatorApp(mainViewModel, aiViewModel) } }
@@ -57,7 +58,8 @@ private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: Investiga
             onNavigateToVehicleDiscovery = { destination = "deep_scan" },
         )
         "can" -> CanMonitorScreen(onNavigateBack = { destination = "home" })
-        "live" -> LiveDataScreen(onNavigateBack = { destination = "home" })\n        "ai" -> InvestigatorAiScreen(aiViewModel)
+        "live" -> LiveDataScreen(onNavigateBack = { destination = "home" })
+        "ai" -> InvestigatorAiScreen(aiViewModel)
         else -> Scaffold(topBar = { TopAppBar(title = { Text("OBD Investigator") }) }) { padding ->
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
@@ -72,7 +74,8 @@ private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: Investiga
                 InvestigatorAction("UDS / ECU reader", "uds") { destination = it }
                 InvestigatorAction("Deep ECU scan", "deep_scan") { destination = it }
                 InvestigatorAction("CAN bus monitor", "can") { destination = it }
-                InvestigatorAction("Live data", "live") { destination = it }\n                InvestigatorAction("AI vehicle investigator", "ai") { destination = it }
+                InvestigatorAction("Live data", "live") { destination = it }
+                InvestigatorAction("AI vehicle investigator", "ai") { destination = it }
                 Text(
                     "AI investigation uses Google Gemini through Firebase AI Logic free tier. It can request approved read-only OBD and UDS data directly from the connected adapter.",
                     style = MaterialTheme.typography.bodySmall,
