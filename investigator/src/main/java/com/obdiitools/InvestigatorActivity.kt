@@ -1,0 +1,90 @@
+package com.obdiitools
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.obdiitools.ui.screens.BluetoothScreen
+import com.obdiitools.ui.screens.CanMonitorScreen
+import com.obdiitools.ui.screens.DeepScanScreen
+import com.obdiitools.ui.screens.LiveDataScreen
+import com.obdiitools.ui.screens.UdsScreen
+import com.obdiitools.ui.theme.OBDIITheme
+import com.obdiitools.viewmodel.MainViewModel
+import dagger.hilt.android.AndroidEntryPoint
+
+@AndroidEntryPoint
+class InvestigatorActivity : ComponentActivity() {
+    private val mainViewModel: MainViewModel by viewModels()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { OBDIITheme { InvestigatorApp(mainViewModel) } }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InvestigatorApp(mainViewModel: MainViewModel) {
+    var destination by remember { mutableStateOf("home") }
+    BackHandler(enabled = destination != "home") { destination = "home" }
+    when (destination) {
+        "bluetooth" -> BluetoothScreen(mainViewModel)
+        "uds" -> UdsScreen(onNavigateBack = { destination = "home" })
+        "deep_scan" -> DeepScanScreen(
+            onNavigateBack = { destination = "home" },
+            onNavigateToVehicleDiscovery = { destination = "deep_scan" },
+        )
+        "can" -> CanMonitorScreen(onNavigateBack = { destination = "home" })
+        "live" -> LiveDataScreen(onNavigateBack = { destination = "home" })
+        else -> Scaffold(topBar = { TopAppBar(title = { Text("OBD Investigator") }) }) { padding ->
+            Column(
+                modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Vehicle investigation workspace", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Connect to the adapter, inspect ECU responses, run discovery scans, and monitor live data. This separate app reuses the established OBD communication code without changing OBDII Tools.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                InvestigatorAction("Connect Bluetooth adapter", "bluetooth") { destination = it }
+                InvestigatorAction("UDS / ECU reader", "uds") { destination = it }
+                InvestigatorAction("Deep ECU scan", "deep_scan") { destination = it }
+                InvestigatorAction("CAN bus monitor", "can") { destination = it }
+                InvestigatorAction("Live data", "live") { destination = it }
+                Text(
+                    "ChatGPT remote-control access is not enabled yet; this first build provides the separate investigation app and its local diagnostic tools.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InvestigatorAction(label: String, route: String, onSelect: (String) -> Unit) {
+    Button(onClick = { onSelect(route) }, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)) {
+        Text(label)
+    }
+}

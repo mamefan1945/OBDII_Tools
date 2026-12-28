@@ -128,7 +128,7 @@ jobs:
           test -n "$GOOGLE_MAPS_API_KEY" || { echo "Missing GOOGLE_MAPS_API_KEY secret"; exit 1; }
           mkdir -p "$(dirname "$ANDROID_DEBUG_KEYSTORE")"
           cp "$HOME/.android/debug.keystore" "$ANDROID_DEBUG_KEYSTORE"
-          gradle --no-daemon assembleRelease
+          gradle --no-daemon assembleRelease assembleInvestigatorRelease
 
       - name: Verify APK signing certificate matches keystore
         env:
@@ -151,11 +151,30 @@ jobs:
             exit 1
           }
 
+          INVESTIGATOR_APK="investigator/build/outputs/apk/release/investigator-release.apk"
+          test -f "$INVESTIGATOR_APK" || { echo "Investigator APK not found"; exit 1; }
+          INVESTIGATOR_ACTUAL=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$INVESTIGATOR_APK" |
+            sed -nE 's/.*certificate SHA-1 digest:[[:space:]]*([[:xdigit:]:]+).*/\\1/p' |
+            head -n1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          echo "Investigator APK SHA-1: $INVESTIGATOR_ACTUAL"
+          test -n "$EXPECTED" && test "$EXPECTED" = "$INVESTIGATOR_ACTUAL" || {
+            echo "Investigator APK signing certificate does not match the configured keystore"
+            exit 1
+          }
+
       - name: Upload optimized release APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OBDII_Tools-release
           path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload OBD Investigator release APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OBD_Investigator-release
+          path: investigator/build/outputs/apk/release/investigator-release.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -168,14 +187,21 @@ jobs:
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
+          INVESTIGATOR_APK="investigator/build/outputs/apk/release/investigator-release.apk"
           VERSION_NAME=$("$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$APK" |
             sed -nE "s/^package:.*versionName='([^']+)'.*/\\1/p" | head -n1)
           test -n "$VERSION_NAME" || { echo "Could not read versionName from built APK"; exit 1; }
           BUILD_TIMESTAMP=$(date -u +'%Y%m%d-%H%M%S-UTC')
           SHORT_SHA="${COMMIT_SHA:0:7}"
           ASSET_NAME="OBDII_Tools-v${VERSION_NAME}-build${BUILD_NUMBER}-${BUILD_TIMESTAMP}-${SHORT_SHA}.apk"
+          INVESTIGATOR_VERSION=$("$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$INVESTIGATOR_APK" |
+            sed -nE "s/^package:.*versionName='([^']+)'.*/\\1/p" | head -n1)
+          test -n "$INVESTIGATOR_VERSION" || { echo "Could not read Investigator versionName"; exit 1; }
+          INVESTIGATOR_ASSET="OBD_Investigator-v${INVESTIGATOR_VERSION}-build${BUILD_NUMBER}-${BUILD_TIMESTAMP}-${SHORT_SHA}.apk"
           TAG="test-build-${BUILD_NUMBER}-${BUILD_TIMESTAMP}"
           mkdir -p release-assets
           cp "$APK" "release-assets/$ASSET_NAME"
           cp "$APK" "release-assets/OBDII_Tools-latest.apk"
-          gh release create "$TAG" "release-assets/$ASSET_NAME" "release-assets/OBDII_Tools-latest.apk" --title "OBDII Tools v${VERSION_NAME} - build ${BUILD_NUMBER}" --notes "Automated signed optimized release/test APK. Commit: ${COMMIT_SHA}. Build: ${BUILD_NUMBER}. Built: ${BUILD_TIMESTAMP}." --target "$COMMIT_SHA"
+          cp "$INVESTIGATOR_APK" "release-assets/$INVESTIGATOR_ASSET"
+          cp "$INVESTIGATOR_APK" "release-assets/OBD_Investigator-latest.apk"
+          gh release create "$TAG" "release-assets/$ASSET_NAME" "release-assets/OBDII_Tools-latest.apk" "release-assets/$INVESTIGATOR_ASSET" "release-assets/OBD_Investigator-latest.apk" --title "OBDII Tools + OBD Investigator build ${BUILD_NUMBER}" --notes "Automated signed optimized APKs. Commit: ${COMMIT_SHA}. Build: ${BUILD_NUMBER}. Built: ${BUILD_TIMESTAMP}." --target "$COMMIT_SHA"
