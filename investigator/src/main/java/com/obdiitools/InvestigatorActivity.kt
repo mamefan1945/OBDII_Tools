@@ -74,7 +74,7 @@ private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: Investiga
                 InvestigatorAction("CAN bus monitor", "can") { destination = it }
                 InvestigatorAction("Live data", "live") { destination = it }\n                InvestigatorAction("AI vehicle investigator", "ai") { destination = it }
                 Text(
-                    "ChatGPT remote-control access is not enabled yet; this first build provides the separate investigation app and its local diagnostic tools.",
+                    "AI investigation uses Google Gemini through Firebase AI Logic free tier. It can request approved read-only OBD and UDS data directly from the connected adapter.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
