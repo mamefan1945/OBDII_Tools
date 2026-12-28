@@ -154,7 +154,7 @@ jobs:
           INVESTIGATOR_APK="investigator/build/outputs/apk/release/investigator-release.apk"
           test -f "$INVESTIGATOR_APK" || { echo "Investigator APK not found"; exit 1; }
           INVESTIGATOR_ACTUAL=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$INVESTIGATOR_APK" |
-            sed -nE 's/.*certificate SHA-1 digest:[[:space:]]*([[:xdigit:]:]+).*/\\1/p' |
+            sed -nE 's/.*certificate SHA-1 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' |
             head -n1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
           echo "Investigator APK SHA-1: $INVESTIGATOR_ACTUAL"
           test -n "$EXPECTED" && test "$EXPECTED" = "$INVESTIGATOR_ACTUAL" || {
