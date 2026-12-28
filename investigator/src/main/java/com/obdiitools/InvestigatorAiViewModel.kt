@@ -19,7 +19,13 @@ import com.obdiitools.bluetooth.OBDRepository
 import com.obdiitools.obd.ConnectionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -123,7 +129,7 @@ class InvestigatorAiViewModel @Inject constructor(
                 while (response.functionCalls.isNotEmpty() && rounds < 5) {
                     val results = mutableListOf<FunctionResponsePart>()
                     for (call in response.functionCalls) {
-                        results += FunctionResponsePart(call.name, executeTool(call.name, call.args))
+                        results += FunctionResponsePart(call.name, executeTool(call.name, call.args).toJsonObject())
                     }
                     response = activeChat.sendMessage(content("user") {
                         results.forEach { part(it) }
@@ -190,6 +196,25 @@ class InvestigatorAiViewModel @Inject constructor(
             }
             else -> mapOf("ok" to false, "error" to "Tool not permitted.")
         }
+    }
+
+
+    private fun Map<String, Any>.toJsonObject(): JsonObject = buildJsonObject {
+        forEach { (key, value) -> put(key, value.toJsonElement()) }
+    }
+
+    private fun Any?.toJsonElement(): JsonElement = when (this) {
+        null -> JsonNull
+        is String -> JsonPrimitive(this)
+        is Number -> JsonPrimitive(this)
+        is Boolean -> JsonPrimitive(this)
+        is Map<*, *> -> buildJsonObject {
+            this@toJsonElement.forEach { (key, value) ->
+                if (key is String) put(key, value.toJsonElement())
+            }
+        }
+        is Iterable<*> -> JsonArray(map { it.toJsonElement() })
+        else -> JsonPrimitive(toString())
     }
 
     private fun functionDeclarations() = listOf(
