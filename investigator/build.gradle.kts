@@ -45,11 +45,14 @@ android {
         }
     }
     sourceSets.getByName("main") {
-        java.srcDir("../app/src/main/java")
         res.srcDir("../app/src/main/res")
         assets.srcDir("../app/src/main/assets")
         manifest.srcFile("src/main/AndroidManifest.xml")
     }
+
+    // Android sourceSets.java does not add Kotlin files to the Kotlin compilation.
+    // Include the shared application sources explicitly for this second APK.
+    kotlin.sourceSets.getByName("main").kotlin.srcDir("../app/src/main/java")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
