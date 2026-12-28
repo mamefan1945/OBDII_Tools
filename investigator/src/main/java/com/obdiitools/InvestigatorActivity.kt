@@ -37,16 +37,16 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class InvestigatorActivity : ComponentActivity() {
-    private val mainViewModel: MainViewModel by viewModels()
+    private val mainViewModel: MainViewModel by viewModels()\n    private val aiViewModel: InvestigatorAiViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { OBDIITheme { InvestigatorApp(mainViewModel) } }
+        setContent { OBDIITheme { InvestigatorApp(mainViewModel, aiViewModel) } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InvestigatorApp(mainViewModel: MainViewModel) {
+private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: InvestigatorAiViewModel) {
     var destination by remember { mutableStateOf("home") }
     BackHandler(enabled = destination != "home") { destination = "home" }
     when (destination) {
@@ -57,7 +57,7 @@ private fun InvestigatorApp(mainViewModel: MainViewModel) {
             onNavigateToVehicleDiscovery = { destination = "deep_scan" },
         )
         "can" -> CanMonitorScreen(onNavigateBack = { destination = "home" })
-        "live" -> LiveDataScreen(onNavigateBack = { destination = "home" })
+        "live" -> LiveDataScreen(onNavigateBack = { destination = "home" })\n        "ai" -> InvestigatorAiScreen(aiViewModel)
         else -> Scaffold(topBar = { TopAppBar(title = { Text("OBD Investigator") }) }) { padding ->
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(20.dp),
@@ -72,7 +72,7 @@ private fun InvestigatorApp(mainViewModel: MainViewModel) {
                 InvestigatorAction("UDS / ECU reader", "uds") { destination = it }
                 InvestigatorAction("Deep ECU scan", "deep_scan") { destination = it }
                 InvestigatorAction("CAN bus monitor", "can") { destination = it }
-                InvestigatorAction("Live data", "live") { destination = it }
+                InvestigatorAction("Live data", "live") { destination = it }\n                InvestigatorAction("AI vehicle investigator", "ai") { destination = it }
                 Text(
                     "ChatGPT remote-control access is not enabled yet; this first build provides the separate investigation app and its local diagnostic tools.",
                     style = MaterialTheme.typography.bodySmall,
