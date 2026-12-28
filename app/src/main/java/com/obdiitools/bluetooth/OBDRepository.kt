@@ -598,9 +598,21 @@ class OBDRepository @Inject constructor(
                 // session-gated, so enter it before sweeping and restore default
                 // session on exit. This does not alter coding or actuator state.
                 val sessionReply = tx.queryLines("10C0", 1500)
+                val sessionReplyRaw = sessionReply.joinToString(" | ")
+                    .ifBlank { "NO DATA / no adapter response" }
                 diagnosticSessionEntered = sessionReply.any { line ->
                     line.replace(Regex("[^0-9A-Fa-f]"), "").uppercase().contains("50C0")
                 }
+                sessionRepository.recordDiagnosticPayload(
+                    "NISSAN_ABS_SESSION_ENTRY",
+                    "request_ecu=0x$requestAddress; response_ecu=0x$responseAddress; " +
+                        "command=10C0; entered=$diagnosticSessionEntered; captured_at_ms=" +
+                        System.currentTimeMillis(),
+                    sessionReplyRaw,
+                )
+                // Fail closed. A sweep outside the confirmed diagnostic session
+                // produces hundreds of NRC 12 responses and adds needless bus load.
+                if (!diagnosticSessionEntered) return@withTransaction emptyList()
                 for (identifier in 0x00..0xFF) {
                     val id = "%02X".format(identifier)
                     val lines = tx.queryLines("21$id", 350)
@@ -623,6 +635,8 @@ class OBDRepository @Inject constructor(
                     // waiting until all 256 requests finish would lose every result.
                     onResult(row)
                     onProgress(identifier + 1, 256)
+                    // Pace read-only chassis requests for clone ELM adapters.
+                    delay(80)
                 }
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
