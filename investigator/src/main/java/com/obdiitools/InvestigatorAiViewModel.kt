@@ -20,6 +20,7 @@ import com.obdiitools.bluetooth.OBDRepository
 import com.obdiitools.obd.ConnectionState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.serialization.json.JsonElement
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -143,7 +144,7 @@ class InvestigatorAiViewModel @Inject constructor(
         }
     }
 
-    private fun executeTool(name: String, args: Map<String, Any>): Map<String, Any> {
+    private suspend fun executeTool(name: String, args: Map<String, JsonElement>): Map<String, Any> {
         fun argument(key: String): String = args[key]?.toString()?.trim('"')?.uppercase().orEmpty()
         if (repository.connectionState.value !is ConnectionState.Connected) {
             return mapOf("ok" to false, "error" to "No OBD adapter is connected. Ask the user to connect first.")
