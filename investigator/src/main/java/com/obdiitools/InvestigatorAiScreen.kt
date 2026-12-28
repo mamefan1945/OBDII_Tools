@@ -61,7 +61,7 @@ fun InvestigatorAiScreen(viewModel: InvestigatorAiViewModel) {
                 style = MaterialTheme.typography.bodySmall
             )
         } else {
-            Text("Connected to Gemini 3.8 Flash · free-tier provider", style = MaterialTheme.typography.labelMedium)
+            Text("Connected to Gemini 3.8 Flash (3.5 Flash Lite fallback) · free-tier provider", style = MaterialTheme.typography.labelMedium)
             LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)

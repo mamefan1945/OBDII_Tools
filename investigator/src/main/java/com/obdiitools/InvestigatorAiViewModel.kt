@@ -49,6 +49,7 @@ class InvestigatorAiViewModel @Inject constructor(
     val status: StateFlow<String> = _status
 
     private var chat: com.google.firebase.ai.Chat? = null
+    private var fallbackChat: com.google.firebase.ai.Chat? = null
 
     init {
         val appId = preferences.getString("app_id", "").orEmpty()
@@ -82,15 +83,8 @@ class InvestigatorAiViewModel @Inject constructor(
                     if (BuildConfig.USE_DEBUG_APP_CHECK) DebugAppCheckProviderFactory.getInstance()
                     else PlayIntegrityAppCheckProviderFactory.getInstance()
                 )
-                val model = FirebaseAI.getInstance(firebaseApp, GenerativeBackend.googleAI())
-                    .generativeModel(
-                        modelName = MODEL_NAME,
-                        tools = listOf(Tool.functionDeclarations(functionDeclarations())),
-                        systemInstruction = content("system") {
-                            text(SYSTEM_INSTRUCTIONS)
-                        },
-                    )
-                chat = model.startChat()
+                chat = startChat(firebaseApp, MODEL_NAME)
+                fallbackChat = startChat(firebaseApp, FALLBACK_MODEL_NAME)
                 if (persist) {
                     preferences.edit()
                         .putString("app_id", appId.trim())
@@ -112,6 +106,40 @@ class InvestigatorAiViewModel @Inject constructor(
         }
     }
 
+    private fun startChat(firebaseApp: FirebaseApp, modelName: String): com.google.firebase.ai.Chat =
+        FirebaseAI.getInstance(firebaseApp, GenerativeBackend.googleAI())
+            .generativeModel(
+                modelName = modelName,
+                tools = listOf(Tool.functionDeclarations(functionDeclarations())),
+                systemInstruction = content("system") {
+                    text(SYSTEM_INSTRUCTIONS)
+                },
+            )
+            .startChat()
+
+    private suspend fun runChat(activeChat: com.google.firebase.ai.Chat, prompt: String): String {
+        var response = activeChat.sendMessage(prompt)
+        var rounds = 0
+        while (response.functionCalls.isNotEmpty() && rounds < 5) {
+            val results = mutableListOf<FunctionResponsePart>()
+            for (call in response.functionCalls) {
+                results += FunctionResponsePart(call.name, executeTool(call.name, call.args).toJsonObject(), call.id)
+            }
+            response = activeChat.sendMessage(content("user") {
+                results.forEach { part(it) }
+            })
+            rounds++
+        }
+        return response.text?.takeIf { it.isNotBlank() }
+            ?: "The model did not return a text response. Try a narrower diagnostic question."
+    }
+
+    private fun isOverloadError(error: Exception): Boolean {
+        val message = (error.message ?: "").lowercase()
+        return listOf("overloaded", "503", "unavailable", "high demand", "resource_exhausted", "429")
+            .any { it in message }
+    }
+
     fun sendMessage(prompt: String) {
         val cleaned = prompt.trim()
         if (cleaned.isEmpty() || _busy.value) return
@@ -124,22 +152,20 @@ class InvestigatorAiViewModel @Inject constructor(
             _busy.value = true
             _status.value = "Gemini is investigating…"
             try {
-                var response = activeChat.sendMessage(cleaned)
-                var rounds = 0
-                while (response.functionCalls.isNotEmpty() && rounds < 5) {
-                    val results = mutableListOf<FunctionResponsePart>()
-                    for (call in response.functionCalls) {
-                        results += FunctionResponsePart(call.name, executeTool(call.name, call.args).toJsonObject(), call.id)
-                    }
-                    response = activeChat.sendMessage(content("user") {
-                        results.forEach { part(it) }
-                    })
-                    rounds++
+                val answer = try {
+                    runChat(activeChat, cleaned)
+                } catch (error: Exception) {
+                    val fallback = fallbackChat
+                    if (!isOverloadError(error) || fallback == null) throw error
+                    _status.value = "Gemini 3.8 Flash is overloaded — retrying on 3.5 Flash Lite…"
+                    val fallbackAnswer = runChat(fallback, cleaned)
+                    _status.value = "Ready (answered by 3.5 Flash Lite fallback)"
+                    fallbackAnswer
                 }
-                val answer = response.text?.takeIf { it.isNotBlank() }
-                    ?: "The model did not return a text response. Try a narrower diagnostic question."
                 _messages.value = _messages.value + InvestigatorChatMessage("Investigator", answer)
-                _status.value = "Ready"
+                if (_status.value != "Ready (answered by 3.5 Flash Lite fallback)") {
+                    _status.value = "Ready"
+                }
             } catch (error: Exception) {
                 val message = error.message ?: "Unknown error"
                 _messages.value = _messages.value + InvestigatorChatMessage("Investigator", "Request failed: $message")
@@ -241,6 +267,7 @@ class InvestigatorAiViewModel @Inject constructor(
     companion object {
         private const val APP_NAME = "obd_investigator_ai"
         private const val MODEL_NAME = "gemini-3.8-flash"
+        private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
         private const val SYSTEM_INSTRUCTIONS = """
 You are the diagnostic investigator inside OBD Investigator, connected to a real vehicle through an OBD-II adapter.
 Investigate methodically using the supplied live data and read-only diagnostic tools. Ask for a live snapshot when needed.
