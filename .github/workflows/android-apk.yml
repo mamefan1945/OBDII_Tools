@@ -117,7 +117,7 @@ jobs:
           rm "$SOURCE"
           echo "Validated compact offline DTC database: $(wc -c < "$OUTPUT") bytes."
 
-      - name: Build optimized release APK
+      - name: Build optimized release and private APKs
         env:
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
           ANDROID_DEBUG_KEYSTORE: ${{ github.workspace }}/.github-signing/debug.keystore
@@ -128,7 +128,7 @@ jobs:
           test -n "$GOOGLE_MAPS_API_KEY" || { echo "Missing GOOGLE_MAPS_API_KEY secret"; exit 1; }
           mkdir -p "$(dirname "$ANDROID_DEBUG_KEYSTORE")"
           cp "$HOME/.android/debug.keystore" "$ANDROID_DEBUG_KEYSTORE"
-          gradle --no-daemon :app:assembleRelease :investigator:assembleRelease
+          gradle --no-daemon :app:assembleRelease :investigator:assembleRelease :investigator:assemblePrivate
 
       - name: Verify APK signing certificate matches keystore
         env:
@@ -162,6 +162,17 @@ jobs:
             exit 1
           }
 
+          PRIVATE_APK="investigator/build/outputs/apk/private/investigator-private.apk"
+          test -f "$PRIVATE_APK" || { echo "Private Investigator APK not found"; exit 1; }
+          PRIVATE_ACTUAL=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$PRIVATE_APK" |
+            sed -nE 's/.*certificate SHA-1 digest:[[:space:]]*([[:xdigit:]:]+).*/\1/p' |
+            head -n1 | tr -d '[:space:]:' | tr '[:upper:]' '[:lower:]')
+          echo "Private Investigator APK SHA-1: $PRIVATE_ACTUAL"
+          test -n "$EXPECTED" && test "$EXPECTED" = "$PRIVATE_ACTUAL" || {
+            echo "Private Investigator APK signing certificate does not match the configured keystore"
+            exit 1
+          }
+
       - name: Upload optimized release APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -175,6 +186,14 @@ jobs:
         with:
           name: OBD_Investigator-release
           path: investigator/build/outputs/apk/release/investigator-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload OBD Investigator private APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OBD_Investigator-private
+          path: investigator/build/outputs/apk/private/investigator-private.apk
           if-no-files-found: error
           retention-days: 14
 
