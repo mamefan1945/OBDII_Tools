@@ -79,7 +79,7 @@ class InvestigatorAiViewModel @Inject constructor(
                         ?: error("Firebase could not initialize. Check the configuration values.")
                 }
                 FirebaseAppCheck.getInstance(firebaseApp).installAppCheckProviderFactory(
-                    if (BuildConfig.DEBUG) DebugAppCheckProviderFactory.getInstance()
+                    if (BuildConfig.USE_DEBUG_APP_CHECK) DebugAppCheckProviderFactory.getInstance()
                     else PlayIntegrityAppCheckProviderFactory.getInstance()
                 )
                 val model = FirebaseAI.getInstance(firebaseApp, GenerativeBackend.googleAI())
@@ -100,7 +100,7 @@ class InvestigatorAiViewModel @Inject constructor(
                         .apply()
                 }
                 _configured.value = true
-                _status.value = if (BuildConfig.DEBUG) {
+                _status.value = if (BuildConfig.USE_DEBUG_APP_CHECK) {
                     "Connected. If Firebase App Check asks for a debug token, copy it from Logcat into Firebase Console → App Check → Debug tokens."
                 } else {
                     "Connected. Play Integrity App Check is active."
