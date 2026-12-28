@@ -134,9 +134,12 @@ class InvestigatorAiViewModel @Inject constructor(
             ?: "The model did not return a text response. Try a narrower diagnostic question."
     }
 
-    private fun isOverloadError(error: Exception): Boolean {
+    private fun isFallbackError(error: Exception): Boolean {
         val message = (error.message ?: "").lowercase()
-        return listOf("overloaded", "503", "unavailable", "high demand", "resource_exhausted", "429")
+        return listOf(
+                "overloaded", "503", "unavailable", "high demand", "resource_exhausted", "429",
+                "quota", "rate limit", "rate-limit", "exceeded your current quota", "too many requests",
+            )
             .any { it in message }
     }
 
@@ -156,8 +159,8 @@ class InvestigatorAiViewModel @Inject constructor(
                     runChat(activeChat, cleaned)
                 } catch (error: Exception) {
                     val fallback = fallbackChat
-                    if (!isOverloadError(error) || fallback == null) throw error
-                    _status.value = "Gemini 3.8 Flash is overloaded — retrying on 3.5 Flash Lite…"
+                    if (!isFallbackError(error) || fallback == null) throw error
+                    _status.value = "Gemini 3.8 Flash unavailable (overloaded/quota) — retrying on 3.5 Flash Lite…"
                     val fallbackAnswer = runChat(fallback, cleaned)
                     _status.value = "Ready (answered by 3.5 Flash Lite fallback)"
                     fallbackAnswer
