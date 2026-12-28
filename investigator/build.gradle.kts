@@ -49,7 +49,8 @@ android {
         // Private sideloaded APK: optimized and signed like release, but uses the
         // Firebase App Check debug provider so it works without a Play Developer
         // account. Build with :investigator:assemblePrivate. Do not distribute
-        // this APK publicly; CI publishes only the release build.
+        // this APK publicly; CI uploads it only as a workflow artifact
+        // (downloadable from the Actions run), never as a release asset.
         create("private") {
             initWith(getByName("release"))
             matchingFallbacks += listOf("release")
