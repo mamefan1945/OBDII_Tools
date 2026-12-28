@@ -27,9 +27,12 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("long", "BUILD_TIME", "${System.currentTimeMillis()}L")
         buildConfigField("String", "GIT_HASH", "\"$gitHash\"")
+        // Public release uses Play Integrity; debug and private builds opt in below.
+        buildConfigField("boolean", "USE_DEBUG_APP_CHECK", "false")
     }
     buildTypes {
         debug {
+            buildConfigField("boolean", "USE_DEBUG_APP_CHECK", "true")
             signingConfig = signingConfigs.getByName("debug").apply {
                 storeFile = file(System.getenv("ANDROID_DEBUG_KEYSTORE") ?: "${System.getProperty("user.home")}/.android/debug.keystore")
                 storeType = "PKCS12"
@@ -42,6 +45,15 @@ android {
             isMinifyEnabled = true
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), file("../app/proguard-rules.pro"))
+        }
+        // Private sideloaded APK: optimized and signed like release, but uses the
+        // Firebase App Check debug provider so it works without a Play Developer
+        // account. Build with :investigator:assemblePrivate. Do not distribute
+        // this APK publicly; CI publishes only the release build.
+        create("private") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "USE_DEBUG_APP_CHECK", "true")
         }
     }
     sourceSets.getByName("main") {
