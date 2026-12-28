@@ -120,18 +120,40 @@ class InvestigatorAiViewModel @Inject constructor(
     private suspend fun runChat(activeChat: com.google.firebase.ai.Chat, prompt: String): String {
         var response = activeChat.sendMessage(prompt)
         var rounds = 0
-        while (response.functionCalls.isNotEmpty() && rounds < 5) {
+        var toolCallsExecuted = 0
+        val toolNamesUsed = mutableListOf<String>()
+        while (response.functionCalls.isNotEmpty() && rounds < MAX_TOOL_ROUNDS) {
             val results = mutableListOf<FunctionResponsePart>()
             for (call in response.functionCalls) {
                 results += FunctionResponsePart(call.name, executeTool(call.name, call.args).toJsonObject(), call.id)
+                toolCallsExecuted++
+                if (call.name !in toolNamesUsed) toolNamesUsed += call.name
             }
             response = activeChat.sendMessage(content("user") {
                 results.forEach { part(it) }
             })
             rounds++
         }
+        // Tool-round budget exhausted while the model still wants more calls:
+        // ask once for a summary of what was already gathered instead of
+        // dropping the investigation on the floor.
+        if (response.functionCalls.isNotEmpty()) {
+            response = runCatching {
+                activeChat.sendMessage(
+                    "Stop calling tools now. Summarize the tool results you already received, " +
+                        "including any raw responses, and state what remains untested."
+                )
+            }.getOrDefault(response)
+        }
         return response.text?.takeIf { it.isNotBlank() }
-            ?: "The model did not return a text response. Try a narrower diagnostic question."
+            ?: if (toolCallsExecuted > 0) {
+                "The model ran $toolCallsExecuted tool call(s) (${toolNamesUsed.joinToString(", ")}) " +
+                    "but did not return a summary. Ask it to summarize the results it just received, " +
+                    "or narrow the request (for identifier sweeps, one probe_mode21_identifiers call " +
+                    "covers up to 32 identifiers)."
+            } else {
+                "The model did not return a text response. Try a narrower diagnostic question."
+            }
     }
 
     private fun isFallbackError(error: Exception): Boolean {
@@ -237,6 +259,52 @@ class InvestigatorAiViewModel @Inject constructor(
                         "note" to "Read-only Nissan Mode 21 local-identifier request (service 21). Response is uninterpreted raw data; do not assume byte meanings or scaling without validation.")
                 }
             }
+            "probe_mode21_identifiers" -> {
+                val address = argument("ecu_address")
+                val identifiers = argument("identifiers")
+                    .split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                val addressValue = address.toIntOrNull(16)
+                if (!address.matches(Regex("^[0-9A-F]{3}$")) ||
+                    addressValue == null || addressValue !in 0x700..0x7FF ||
+                    identifiers.isEmpty() || identifiers.size > 32 ||
+                    identifiers.any { !it.matches(Regex("^[0-9A-F]{2}$")) }) {
+                    mapOf("ok" to false, "error" to "Use a 3-digit 11-bit ECU address from 700–7FF and 1–32 comma-separated 2-digit Mode 21 identifiers.")
+                } else {
+                    _status.value = "Probing ${identifiers.size} Mode 21 identifiers on ECU $address…"
+                    val results = identifiers.map { identifier ->
+                        val raw = repository.readNissanLocalIdentifier(address, identifier)
+                        val compact = raw.uppercase().replace(Regex("[^0-9A-F]"), "")
+                        val positiveIndex = compact.indexOf("61$identifier")
+                        val negativeMatch = Regex("7F21([0-9A-F]{2})").find(compact)
+                        val status = when {
+                            positiveIndex >= 0 -> "positive"
+                            negativeMatch != null -> "negative_nrc_${negativeMatch.groupValues[1]}"
+                            else -> "no_data"
+                        }
+                        val payloadBytes = if (positiveIndex >= 0) {
+                            (compact.length - positiveIndex - 4).coerceAtLeast(0) / 2
+                        } else {
+                            0
+                        }
+                        mapOf(
+                            "identifier" to identifier,
+                            "status" to status,
+                            "payload_bytes" to payloadBytes,
+                            "raw_response" to raw.ifBlank { "NO DATA / no adapter response" }.take(300),
+                        )
+                    }
+                    val positives = results.filter { it["status"] == "positive" }
+                    mapOf(
+                        "ok" to true,
+                        "ecu_address" to address,
+                        "requested" to identifiers.size,
+                        "positive_count" to positives.size,
+                        "positive_identifiers" to positives.map { it["identifier"] },
+                        "results" to results,
+                        "note" to "Read-only batch Mode 21 sweep in one tool call. Positive means a 61<identifier> response; payload_bytes counts bytes after the 61<identifier> header. Long positive payloads are candidate live-data blocks. Raw data is uninterpreted; do not assume byte meanings or scaling without validation.",
+                    )
+                }
+            }
             "capture_mode21_identifiers" -> {
                 val address = argument("ecu_address")
                 val identifiers = argument("identifiers")
@@ -328,6 +396,14 @@ class InvestigatorAiViewModel @Inject constructor(
             )
         ),
         FunctionDeclaration(
+            "probe_mode21_identifiers",
+            "Batch-probe up to 32 Nissan Mode 21 local identifiers on one ECU in a SINGLE tool call, returning per-identifier status (positive 61xx response, negative NRC, or no data), payload length in bytes, and raw response. ALWAYS use this instead of repeated read_mode21_identifier calls when checking more than two identifiers, e.g. sweeping ABS 740 identifiers 00-0F hunting wheel-speed live-data blocks. Strictly read-only; raw responses are uninterpreted evidence.",
+            mapOf(
+                "ecu_address" to Schema.string("Three hexadecimal characters, for example 740 or 73F."),
+                "identifiers" to Schema.string("Comma-separated list of 1-32 two-hexadecimal-character Mode 21 identifiers, e.g. 00,01,02,03,04,05,06,07,08,09,0A,0B,0C,0D,0E,0F.")
+            )
+        ),
+        FunctionDeclaration(
             "capture_mode21_identifiers",
             "Repeatedly sample up to 8 Nissan Mode 21 local identifiers on one ECU for a set duration, returning timestamped CSV rows (elapsed_ms,identifier,raw_response). Use for signal discovery: correlate changing bytes with known vehicle speed and conditions over time, e.g. ABS 740 / VDC 73F wheel speeds. Strictly read-only. Plan captures with the user first: a passenger operates the phone, steady speeds, never ask the driver to interact while driving.",
             mapOf(
@@ -342,10 +418,12 @@ class InvestigatorAiViewModel @Inject constructor(
         private const val APP_NAME = "obd_investigator_ai"
         private const val MODEL_NAME = "gemini-3.8-flash"
         private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
+        private const val MAX_TOOL_ROUNDS = 12
         private const val SYSTEM_INSTRUCTIONS = """
 You are the diagnostic investigator inside OBD Investigator, connected to a real vehicle through an OBD-II adapter.
 Investigate methodically using the supplied live data and read-only diagnostic tools. Ask for a live snapshot when needed.
-You may read standard Mode 01 PIDs, UDS service 22 data identifiers, and Nissan Mode 21 local identifiers (single reads and timed captures) only. Never ask the app to send arbitrary raw commands.
+You may read standard Mode 01 PIDs, UDS service 22 data identifiers, and Nissan Mode 21 local identifiers (single reads, batch probes, and timed captures) only. Never ask the app to send arbitrary raw commands.
+Tool-call budget is limited: when checking more than two Mode 21 identifiers, make ONE probe_mode21_identifiers call with the full comma-separated list (up to 32) instead of repeated read_mode21_identifier calls. Prefer batching tool calls in parallel whenever they are independent.
 Never perform or recommend executing writes, coding, adaptations, resets, security access, actuator tests, DTC clearing, or other state-changing ECU operations.
 Treat raw ECU responses as evidence, not decoded facts. Clearly distinguish confirmed decoding from hypotheses.
 For wheel-speed investigations, record exact ECU address, DID/identifier, raw response, vehicle conditions and repeated samples; do not guess scaling or byte order. Mode 21 captures on Nissan chassis ECUs (e.g. ABS 740, VDC 73F) are for signal discovery: plan each capture with the user first — a passenger operates the phone, use steady speeds and known conditions, and never ask the driver to interact with the phone while driving. Raw bytes from a capture are hypotheses until validated against known vehicle speed (e.g. Mode 01 PID 0D) across multiple speeds and conditions; never claim a decoder, byte meaning, or scaling from a single sample.
