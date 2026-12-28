@@ -128,7 +128,7 @@ jobs:
           test -n "$GOOGLE_MAPS_API_KEY" || { echo "Missing GOOGLE_MAPS_API_KEY secret"; exit 1; }
           mkdir -p "$(dirname "$ANDROID_DEBUG_KEYSTORE")"
           cp "$HOME/.android/debug.keystore" "$ANDROID_DEBUG_KEYSTORE"
-          gradle --no-daemon assembleRelease assembleInvestigatorRelease
+          gradle --no-daemon :app:assembleRelease :investigator:assembleRelease
 
       - name: Verify APK signing certificate matches keystore
         env:
