@@ -1,0 +1,228 @@
+package com.obdiitools
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.ai.FirebaseAI
+import com.google.firebase.ai.type.FunctionDeclaration
+import com.google.firebase.ai.type.FunctionResponsePart
+import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.Tool
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.part
+import com.google.firebase.appcheck.FirebaseAppCheck
+import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
+import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderFactory
+import com.obdiitools.bluetooth.OBDRepository
+import com.obdiitools.obd.ConnectionState
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+data class InvestigatorChatMessage(val role: String, val text: String)
+
+@HiltViewModel
+class InvestigatorAiViewModel @Inject constructor(
+    private val repository: OBDRepository,
+    @ApplicationContext private val context: Context,
+) : ViewModel() {
+    private val preferences = context.getSharedPreferences("investigator_ai", Context.MODE_PRIVATE)
+    private val _configured = MutableStateFlow(false)
+    val configured: StateFlow<Boolean> = _configured
+    private val _busy = MutableStateFlow(false)
+    val busy: StateFlow<Boolean> = _busy
+    private val _messages = MutableStateFlow<List<InvestigatorChatMessage>>(emptyList())
+    val messages: StateFlow<List<InvestigatorChatMessage>> = _messages
+    private val _status = MutableStateFlow("Connect Firebase AI Logic to enable the free-tier Gemini assistant.")
+    val status: StateFlow<String> = _status
+
+    private var chat: com.google.firebase.ai.Chat? = null
+
+    init {
+        val appId = preferences.getString("app_id", "").orEmpty()
+        val projectId = preferences.getString("project_id", "").orEmpty()
+        val apiKey = preferences.getString("api_key", "").orEmpty()
+        val senderId = preferences.getString("sender_id", "").orEmpty()
+        if (appId.isNotBlank() && projectId.isNotBlank() && apiKey.isNotBlank() && senderId.isNotBlank()) {
+            configure(appId, projectId, apiKey, senderId, persist = false)
+        }
+    }
+
+    fun configure(appId: String, projectId: String, apiKey: String, senderId: String, persist: Boolean = true) {
+        if (appId.isBlank() || projectId.isBlank() || apiKey.isBlank() || senderId.isBlank()) {
+            _status.value = "All four Firebase configuration values are required."
+            return
+        }
+        viewModelScope.launch {
+            _status.value = "Connecting to Firebase AI Logic…"
+            runCatching {
+                val options = FirebaseOptions.Builder()
+                    .setApplicationId(appId.trim())
+                    .setProjectId(projectId.trim())
+                    .setApiKey(apiKey.trim())
+                    .setGcmSenderId(senderId.trim())
+                    .build()
+                val firebaseApp = runCatching { FirebaseApp.getInstance(APP_NAME) }.getOrElse {
+                    FirebaseApp.initializeApp(context, options, APP_NAME)
+                        ?: error("Firebase could not initialize. Check the configuration values.")
+                }
+                FirebaseAppCheck.getInstance(firebaseApp).installAppCheckProviderFactory(
+                    if (BuildConfig.DEBUG) DebugAppCheckProviderFactory.getInstance()
+                    else PlayIntegrityAppCheckProviderFactory.getInstance()
+                )
+                val model = FirebaseAI.getInstance(firebaseApp, GenerativeBackend.googleAI())
+                    .generativeModel(
+                        modelName = MODEL_NAME,
+                        tools = listOf(Tool.functionDeclarations(functionDeclarations())),
+                        systemInstruction = content("system") {
+                            text(SYSTEM_INSTRUCTIONS)
+                        },
+                    )
+                chat = model.startChat()
+                if (persist) {
+                    preferences.edit()
+                        .putString("app_id", appId.trim())
+                        .putString("project_id", projectId.trim())
+                        .putString("api_key", apiKey.trim())
+                        .putString("sender_id", senderId.trim())
+                        .apply()
+                }
+                _configured.value = true
+                _status.value = if (BuildConfig.DEBUG) {
+                    "Connected. If Firebase App Check asks for a debug token, copy it from Logcat into Firebase Console → App Check → Debug tokens."
+                } else {
+                    "Connected. Play Integrity App Check is active."
+                }
+            }.onFailure {
+                _configured.value = false
+                _status.value = it.message ?: "Firebase setup failed. Check your project and App Check configuration."
+            }
+        }
+    }
+
+    fun sendMessage(prompt: String) {
+        val cleaned = prompt.trim()
+        if (cleaned.isEmpty() || _busy.value) return
+        val activeChat = chat ?: run {
+            _status.value = "Configure Firebase AI Logic first."
+            return
+        }
+        _messages.value = _messages.value + InvestigatorChatMessage("You", cleaned)
+        viewModelScope.launch {
+            _busy.value = true
+            _status.value = "Gemini is investigating…"
+            try {
+                var response = activeChat.sendMessage(cleaned)
+                var rounds = 0
+                while (response.functionCalls.isNotEmpty() && rounds < 5) {
+                    val results = response.functionCalls.map { call ->
+                        FunctionResponsePart(call.name, executeTool(call.name, call.args))
+                    }
+                    response = activeChat.sendMessage(content("user") {
+                        results.forEach { part(it) }
+                    })
+                    rounds++
+                }
+                val answer = response.text?.takeIf { it.isNotBlank() }
+                    ?: "The model did not return a text response. Try a narrower diagnostic question."
+                _messages.value = _messages.value + InvestigatorChatMessage("Investigator", answer)
+                _status.value = "Ready"
+            } catch (error: Exception) {
+                val message = error.message ?: "Unknown error"
+                _messages.value = _messages.value + InvestigatorChatMessage("Investigator", "Request failed: $message")
+                _status.value = "Request failed. Free-tier quotas may be exhausted, or Firebase/App Check may need attention."
+            } finally {
+                _busy.value = false
+            }
+        }
+    }
+
+    private fun executeTool(name: String, args: Map<String, Any>): Map<String, Any> {
+        fun argument(key: String): String = args[key]?.toString()?.trim('"')?.uppercase().orEmpty()
+        if (repository.connectionState.value !is ConnectionState.Connected) {
+            return mapOf("ok" to false, "error" to "No OBD adapter is connected. Ask the user to connect first.")
+        }
+        return when (name) {
+            "get_vehicle_snapshot" -> mapOf(
+                "ok" to true,
+                "connection" to repository.connectionState.value.toString(),
+                "standard_obd_data" to repository.obdData.value.toString(),
+                "live_pid_values" to repository.livePidValues.value.entries
+                    .take(100).associate { it.key to it.value.toString() },
+                "confirmed_pids" to repository.confirmedPids.value.sorted(),
+                "supported_pids" to repository.supportedPids.value.sorted(),
+                "trouble_codes" to repository.dtcList.value.map { it.toString() },
+                "nissan_cvt_data" to repository.nissanCvt7Data.value.toString(),
+                "nissan_cvt_status" to repository.nissanCvt7Status.value,
+                "nissan_cvt_ecu" to (repository.nissanCvt7EcuAddress.value ?: "unknown"),
+                "mazda_dashboard_data" to (repository.mazdaCx5DashboardData.value?.toString() ?: "not available"),
+                "note" to "VIN and Bluetooth hardware address are deliberately excluded."
+            )
+            "read_mode01_pid" -> {
+                val pid = argument("pid")
+                if (!pid.matches(Regex("^[0-9A-F]{2}$"))) {
+                    mapOf("ok" to false, "error" to "PID must be exactly two hexadecimal characters.")
+                } else {
+                    mapOf("ok" to true, "pid" to pid, "ecu" to "7DF",
+                        "raw_response" to repository.queryRawMode01Pid("7DF", "01$pid"))
+                }
+            }
+            "read_uds_did" -> {
+                val address = argument("ecu_address")
+                val did = argument("did")
+                val addressValue = address.toIntOrNull(16)
+                if (!address.matches(Regex("^[0-9A-F]{3}$")) ||
+                    addressValue == null || addressValue !in 0x700..0x7FF ||
+                    !did.matches(Regex("^[0-9A-F]{4}$"))) {
+                    mapOf("ok" to false, "error" to "Use a 3-digit 11-bit ECU address from 700–7FF and a 4-digit DID.")
+                } else {
+                    mapOf("ok" to true, "ecu_address" to address, "did" to did,
+                        "raw_response" to repository.queryRawUds(address, did),
+                        "note" to "Read-only UDS data identifier request. No session changes, security access, writes, resets, actuator tests, or DTC clearing.")
+                }
+            }
+            else -> mapOf("ok" to false, "error" to "Tool not permitted.")
+        }
+    }
+
+    private fun functionDeclarations() = listOf(
+        FunctionDeclaration(
+            "get_vehicle_snapshot",
+            "Read a privacy-filtered snapshot of currently available live vehicle data, supported PIDs, DTCs and existing Nissan/Mazda data.",
+            emptyMap()
+        ),
+        FunctionDeclaration(
+            "read_mode01_pid",
+            "Read one standard OBD-II Mode 01 PID from the functional OBD address. pid is exactly two hexadecimal characters, such as 0C for RPM or 0D for vehicle speed.",
+            mapOf("pid" to Schema.str("Two hexadecimal PID characters, without the 01 service prefix."))
+        ),
+        FunctionDeclaration(
+            "read_uds_did",
+            "Read one UDS data identifier using service 22 from a physical 11-bit ECU address. This is strictly read-only; do not request writes, session changes, security access or actuator tests.",
+            mapOf(
+                "ecu_address" to Schema.str("Three hexadecimal characters, for example 740 or 7E0."),
+                "did" to Schema.str("Four hexadecimal characters identifying the data identifier.")
+            )
+        )
+    )
+
+    companion object {
+        private const val APP_NAME = "obd_investigator_ai"
+        private const val MODEL_NAME = "gemini-3.8-flash"
+        private const val SYSTEM_INSTRUCTIONS = """
+You are the diagnostic investigator inside OBD Investigator, connected to a real vehicle through an OBD-II adapter.
+Investigate methodically using the supplied live data and read-only diagnostic tools. Ask for a live snapshot when needed.
+You may read standard Mode 01 PIDs and UDS service 22 data identifiers only. Never ask the app to send arbitrary raw commands.
+Never perform or recommend executing writes, coding, adaptations, resets, security access, actuator tests, DTC clearing, or other state-changing ECU operations.
+Treat raw ECU responses as evidence, not decoded facts. Clearly distinguish confirmed decoding from hypotheses.
+For wheel-speed investigations, record exact ECU address, DID, raw response, vehicle conditions and repeated samples; do not guess scaling or byte order.
+Avoid collecting or transmitting VIN, Bluetooth addresses, or other identifying information. Keep each investigation focused and explain the next useful read-only test.
+"""
+    }
+}
