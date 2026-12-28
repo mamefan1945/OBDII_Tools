@@ -57,7 +57,7 @@ fun InvestigatorAiScreen(viewModel: InvestigatorAiViewModel) {
                 enabled = appId.isNotBlank() && projectId.isNotBlank() && apiKey.isNotBlank() && senderId.isNotBlank() && !busy
             ) { Text("Connect free-tier Gemini") }
             Text(
-                "Debug and private builds use Firebase App Check's debug provider. Copy its token from Logcat into Firebase Console → App Check → Debug tokens. The private APK is built with :investigator:assemblePrivate, is optimized like release, and must not be publicly distributed. Public release builds use Play Integrity; for GitHub-installed APKs, configure App Check to allow unrecognized app versions and require Device integrity. Register the release signing certificate SHA-256. Free-tier quotas apply; this app does not enable billing. Google may use free-tier prompts and responses to improve its products, so do not send personal or identifying information.",
+                "Debug and private builds use Firebase App Check's debug provider. Copy its token from Logcat into Firebase Console → App Check → Debug tokens. The private APK is built with :investigator:assemblePrivate (CI uploads it as a workflow artifact, not a public release asset), is optimized like release, and must not be publicly distributed. Public release builds use Play Integrity; for GitHub-installed APKs, configure App Check to allow unrecognized app versions and require Device integrity. Register the release signing certificate SHA-256. Free-tier quotas apply; this app does not enable billing. Google may use free-tier prompts and responses to improve its products, so do not send personal or identifying information.",
                 style = MaterialTheme.typography.bodySmall
             )
         } else {
