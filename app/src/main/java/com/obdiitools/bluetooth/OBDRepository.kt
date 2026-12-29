@@ -567,8 +567,9 @@ class OBDRepository @Inject constructor(
 
     /**
      * Read-only Nissan enhanced-diagnostic discovery.
-     * Sweeps all 256 Mode 21 local identifiers without changing ECU session,
-     * coding, adaptations, or actuator state. Every request is retained as a
+     * Sweeps all 256 Mode 21 local identifiers inside Nissan's read-only C0
+     * diagnostic session (entered internally, closed on exit); no coding,
+     * adaptations, or actuator state is changed. Every request is retained as a
      * positive response, negative response (with NRC), or no-response result.
      * Raw adapter text is preserved; no payload is interpreted as a sensor value.
      */
@@ -651,31 +652,139 @@ class OBDRepository @Inject constructor(
     }
 
     /**
-     * Reads one Nissan Mode 21 local identifier from a selected physical ECU.
-     * The request is restricted to service 0x21 plus a single-byte identifier;
-     * no session, coding, reset, security, or actuator commands are exposed.
-     * The complete adapter response is returned without interpreting its data.
+     * Runs [block] against one Nissan ECU with the adapter routed to that
+     * ECU's paired response ID and Nissan's read-only C0 diagnostic session
+     * entered, mirroring probeNissanLocalIdentifiers/probeNissanEcuIdentification.
+     *
+     * This setup is not optional: normal polling leaves ATCRA filtering the
+     * engine ECU response (7E8), so chassis replies (e.g. ABS 740 -> 760)
+     * vanish as NODATA, and Mode 21 live-data reads can be session-gated.
+     * Session entry/close is internal plumbing for read-only requests; no
+     * coding, reset, security-access, actuator, or clear commands are exposed.
+     *
+     * [block] receives whether 10C0 was accepted (50C0 seen) and its raw
+     * reply, so callers can surface a session failure instead of silent
+     * NODATA. 1081 and the functional adapter restore always run in finally.
+     * If the ECU has no known paired response address, [onUnsupported] is
+     * returned without touching the adapter.
      */
-    suspend fun readNissanLocalIdentifier(ecuAddress: String, identifier: String): String {
-        val conn = connection ?: return ""
-        if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$")) ||
-            !identifier.matches(Regex("(?i)^[0-9A-F]{2}$"))) return ""
+    private suspend fun <T> runNissanMode21Session(
+        ecuAddress: String,
+        onUnsupported: () -> T,
+        block: suspend OBDConnection.(sessionEntered: Boolean, sessionRaw: String) -> T,
+    ): T {
+        val conn = connection ?: return onUnsupported()
+        val requestAddress = ecuAddress.uppercase()
+        val responseAddress = com.obdiitools.obd.NissanCvt7Protocol
+            .chassisResponseAddressForRequest(requestAddress)
+            ?: return onUnsupported()
         return conn.withTransaction {
             val tx = this
+            var sessionAttempted = false
             try {
-                tx.query("ATSH ${ecuAddress.uppercase()}", 400)
-                tx.queryLines("21${identifier.uppercase()}", 1800).joinToString(" | ")
+                // Select the paired response ID before transmitting, or valid
+                // replies are filtered out by the adapter (740 -> 760).
+                tx.query("ATCRA $responseAddress", 400)
+                tx.query("ATSH $requestAddress", 400)
+                // Manual ISO-TP flow control, as in the identification probe,
+                // so multi-frame live-data blocks are not truncated.
+                tx.query("ATFCSH $requestAddress", 300)
+                tx.query("ATFCSD300010", 300)
+                tx.query("ATFCSM1", 300)
+                tx.query("ATAL", 300)
+                sessionAttempted = true
+                val sessionReply = tx.queryLines("10C0", 1500)
+                val sessionRaw = sessionReply.joinToString(" | ")
+                    .ifBlank { "NO DATA / no adapter response" }
+                val sessionEntered = sessionReply.any { line ->
+                    line.replace(Regex("[^0-9A-Fa-f]"), "").uppercase().contains("50C0")
+                }
+                tx.block(sessionEntered, sessionRaw)
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) {
+                    if (sessionAttempted) {
+                        runCatching { tx.queryLines("1081", 1200) }
+                    }
                     runCatching { tx.restoreFunctionalObdAdapterState() }
                 }
             }
         }
     }
 
+    private fun unsupportedNissanMode21Ecu(ecuAddress: String): String =
+        "ERROR: no known paired response address for ECU 0x${ecuAddress.uppercase()}; " +
+            "Mode 21 reads support the documented Nissan chassis ECUs " +
+            "(740, 745, 73F, 723, 70E, 7B0) and physical addresses 700-77F / 7E0-7E7 " +
+            "(response = request + 8). Nothing was sent."
+
     /**
-     * Repeatedly samples previously discovered Nissan Mode 21 identifiers.
-     * Output is CSV: elapsed_ms,identifier,raw_response. Read-only.
+     * Reads one Nissan Mode 21 local identifier from a selected physical ECU.
+     * The request is restricted to service 0x21 plus a single-byte identifier;
+     * the C0 diagnostic session is entered/closed internally (read-only) and
+     * no coding, reset, security, or actuator commands are exposed.
+     * The complete adapter response is returned without interpreting its data.
+     * If session entry fails the read is still attempted once (some ECUs
+     * answer Mode 21 in the default session) and the failure is prefixed.
+     */
+    suspend fun readNissanLocalIdentifier(ecuAddress: String, identifier: String): String {
+        if (connection == null) return ""
+        if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$")) ||
+            !identifier.matches(Regex("(?i)^[0-9A-F]{2}$"))) return ""
+        val id = identifier.uppercase()
+        return runNissanMode21Session(
+            ecuAddress,
+            onUnsupported = { unsupportedNissanMode21Ecu(ecuAddress) },
+        ) { sessionEntered, sessionRaw ->
+            val raw = queryLines("21$id", 1800).joinToString(" | ")
+                .ifBlank { "NO DATA / no adapter response" }
+            if (sessionEntered) raw
+            else "SESSION_ENTRY_FAILED (10C0 -> $sessionRaw); read attempted anyway: $raw"
+        }
+    }
+
+    /**
+     * Batch-probes a list of Nissan Mode 21 identifiers on one ECU inside a
+     * single diagnostic session (setup/session entered once, closed once),
+     * returning identifier to raw response pairs. The first pair is
+     * "10C0" to the raw session-entry reply so callers can tell a
+     * session/routing failure apart from per-identifier NODATA. If session
+     * entry fails the identifiers are still probed once each.
+     */
+    suspend fun probeNissanLocalIdentifierList(
+        ecuAddress: String,
+        identifiers: List<String>,
+    ): List<Pair<String, String>> {
+        if (connection == null) return emptyList()
+        val ids = identifiers.map { it.uppercase() }
+            .filter { it.matches(Regex("^[0-9A-F]{2}$")) }
+            .distinct()
+        if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$")) || ids.isEmpty()) return emptyList()
+        return runNissanMode21Session(
+            ecuAddress,
+            onUnsupported = {
+                listOf("10C0" to unsupportedNissanMode21Ecu(ecuAddress)) +
+                    ids.map { it to "NOT SENT (unsupported ECU)" }
+            },
+        ) { _, sessionRaw ->
+            val results = mutableListOf("10C0" to sessionRaw)
+            for (id in ids) {
+                val raw = queryLines("21$id", 700).joinToString(" | ")
+                    .ifBlank { "NO DATA / no adapter response" }
+                results += id to raw
+                // Pace read-only chassis requests for clone ELM adapters.
+                delay(50)
+            }
+            results
+        }
+    }
+
+    /**
+     * Repeatedly samples previously discovered Nissan Mode 21 identifiers
+     * inside one diagnostic session. Output is CSV:
+     * elapsed_ms,identifier,raw_response, preceded by a SESSION row carrying
+     * the raw 10C0 reply. If session entry fails, sampling is not attempted
+     * and the SESSION row says so instead of emitting silent NO DATA samples.
+     * Read-only.
      */
     suspend fun rollingScanNissanLocalIdentifiers(
         ecuAddress: String,
@@ -683,38 +792,47 @@ class OBDRepository @Inject constructor(
         durationMs: Long = 60_000L,
         onSample: (count: Int) -> Unit = {},
     ): List<String> {
-        val conn = connection ?: return emptyList()
+        if (connection == null) return emptyList()
         val address = ecuAddress.uppercase()
         val ids = identifiers.map { it.uppercase() }
             .filter { it.matches(Regex("^[0-9A-F]{2}$")) }
             .distinct()
         if (!address.matches(Regex("^[0-9A-F]{3}$")) || ids.isEmpty()) return emptyList()
 
-        return conn.withTransaction {
-            val tx = this
-            val rows = mutableListOf<String>()
+        fun csvRow(elapsed: Long, identifier: String, raw: String): String {
+            val escaped = raw.replace("\"", "\"\"")
+            return "$elapsed,$identifier,\"$escaped\""
+        }
+
+        return runNissanMode21Session(
+            address,
+            onUnsupported = {
+                listOf(
+                    "elapsed_ms,identifier,raw_response",
+                    csvRow(0, "SESSION", unsupportedNissanMode21Ecu(address)),
+                )
+            },
+        ) { sessionEntered, sessionRaw ->
+            val rows = mutableListOf("elapsed_ms,identifier,raw_response")
+            if (!sessionEntered) {
+                rows.add(csvRow(0, "SESSION",
+                    "SESSION_ENTRY_FAILED (10C0 -> $sessionRaw); capture not attempted"))
+                return@runNissanMode21Session rows
+            }
+            rows.add(csvRow(0, "SESSION", "10C0 -> $sessionRaw"))
             val startedAt = SystemClock.elapsedRealtime()
-            try {
-                tx.query("ATSH $address", 400)
-                rows.add("elapsed_ms,identifier,raw_response")
-                var index = 0
-                while (SystemClock.elapsedRealtime() - startedAt < durationMs) {
-                    val identifier = ids[index % ids.size]
-                    val elapsed = SystemClock.elapsedRealtime() - startedAt
-                    val raw = tx.queryLines("21$identifier", 700)
-                        .joinToString(" | ")
-                        .ifBlank { "NO DATA" }
-                    val escaped = raw.replace("\"", "\"\"")
-                    rows.add("$elapsed,$identifier,\"$escaped\"")
-                    onSample(rows.size - 1)
-                    // Prevent fast NO DATA responses from hammering a clone adapter.
-                    delay(100)
-                    index++
-                }
-            } finally {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { tx.restoreFunctionalObdAdapterState() }
-                }
+            var index = 0
+            while (SystemClock.elapsedRealtime() - startedAt < durationMs) {
+                val identifier = ids[index % ids.size]
+                val elapsed = SystemClock.elapsedRealtime() - startedAt
+                val raw = queryLines("21$identifier", 700)
+                    .joinToString(" | ")
+                    .ifBlank { "NO DATA" }
+                rows.add(csvRow(elapsed, identifier, raw))
+                onSample(rows.size - 2)
+                // Prevent fast NO DATA responses from hammering a clone adapter.
+                delay(100)
+                index++
             }
             rows
         }

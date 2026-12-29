@@ -32,6 +32,14 @@ class NissanCvt7ProtocolTest {
         assertEquals("735", NissanCvt7Protocol.chassisResponseAddressForRequest("723"))
         assertEquals("70F", NissanCvt7Protocol.chassisResponseAddressForRequest("70E"))
         assertEquals("7B8", NissanCvt7Protocol.chassisResponseAddressForRequest("7B0"))
+        assertEquals("765", NissanCvt7Protocol.chassisResponseAddressForRequest("745"))
+        // Unmapped physical addresses fall back to the +8 convention...
+        assertEquals("7E9", NissanCvt7Protocol.chassisResponseAddressForRequest("7E1"))
+        assertEquals("75A", NissanCvt7Protocol.chassisResponseAddressForRequest("752"))
+        // ...and addresses with no known pairing return null so Mode 21
+        // callers can report unsupported instead of silent NODATA.
+        assertNull(NissanCvt7Protocol.chassisResponseAddressForRequest("7DF"))
+        assertNull(NissanCvt7Protocol.chassisResponseAddressForRequest("7E8"))
         assertNull(NissanCvt7Protocol.chassisResponseAddressForRequest("XYZ"))
     }
 

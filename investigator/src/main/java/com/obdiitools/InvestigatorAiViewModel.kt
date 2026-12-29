@@ -256,7 +256,7 @@ class InvestigatorAiViewModel @Inject constructor(
                 } else {
                     mapOf("ok" to true, "ecu_address" to address, "identifier" to identifier,
                         "raw_response" to repository.readNissanLocalIdentifier(address, identifier),
-                        "note" to "Read-only Nissan Mode 21 local-identifier request (service 21). Response is uninterpreted raw data; do not assume byte meanings or scaling without validation.")
+                        "note" to "Read-only Nissan Mode 21 local-identifier request (service 21; adapter routed to the ECU paired response ID and Nissan C0 session entered/closed internally). Response is uninterpreted raw data; do not assume byte meanings or scaling without validation.")
                 }
             }
             "probe_mode21_identifiers" -> {
@@ -271,8 +271,15 @@ class InvestigatorAiViewModel @Inject constructor(
                     mapOf("ok" to false, "error" to "Use a 3-digit 11-bit ECU address from 700–7FF and 1–32 comma-separated 2-digit Mode 21 identifiers.")
                 } else {
                     _status.value = "Probing ${identifiers.size} Mode 21 identifiers on ECU $address…"
+                    // One repository call: adapter routing (ATCRA paired
+                    // response) and the Nissan C0 session are set up once
+                    // for the whole batch. First pair is the 10C0 reply.
+                    val probePairs = repository.probeNissanLocalIdentifierList(address, identifiers)
+                    val sessionRaw = probePairs.firstOrNull { it.first == "10C0" }?.second
+                        ?: "NO DATA / no adapter response"
+                    val rawByIdentifier = probePairs.filter { it.first != "10C0" }.toMap()
                     val results = identifiers.map { identifier ->
-                        val raw = repository.readNissanLocalIdentifier(address, identifier)
+                        val raw = rawByIdentifier[identifier] ?: "NO DATA / no adapter response"
                         val compact = raw.uppercase().replace(Regex("[^0-9A-F]"), "")
                         val positiveIndex = compact.indexOf("61$identifier")
                         val negativeMatch = Regex("7F21([0-9A-F]{2})").find(compact)
@@ -300,8 +307,9 @@ class InvestigatorAiViewModel @Inject constructor(
                         "requested" to identifiers.size,
                         "positive_count" to positives.size,
                         "positive_identifiers" to positives.map { it["identifier"] },
+                        "session_entry_10c0" to sessionRaw,
                         "results" to results,
-                        "note" to "Read-only batch Mode 21 sweep in one tool call. Positive means a 61<identifier> response; payload_bytes counts bytes after the 61<identifier> header. Long positive payloads are candidate live-data blocks. Raw data is uninterpreted; do not assume byte meanings or scaling without validation.",
+                        "note" to "Read-only batch Mode 21 sweep in one tool call and one diagnostic session; session_entry_10c0 shows the raw session-entry reply (50C0 = entered) so routing/session failure is distinguishable from per-identifier no-data. Positive means a 61<identifier> response; payload_bytes counts bytes after the 61<identifier> header. Long positive payloads are candidate live-data blocks. Raw data is uninterpreted; do not assume byte meanings or scaling without validation.",
                     )
                 }
             }
