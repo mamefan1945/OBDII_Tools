@@ -3,6 +3,7 @@ package com.obdiitools
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,13 +14,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -67,10 +73,29 @@ fun InvestigatorAiScreen(viewModel: InvestigatorAiViewModel) {
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(messages) { message ->
+                    val clipboardManager = LocalClipboardManager.current
+                    var copied by remember(message) { mutableStateOf(false) }
+                    LaunchedEffect(copied) {
+                        if (copied) {
+                            kotlinx.coroutines.delay(2000)
+                            copied = false
+                        }
+                    }
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
-                            Text(message.role, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
-                            Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                            Row(modifier = Modifier.fillMaxWidth()) {
+                                Text(message.role, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelMedium)
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    clipboardManager.setText(AnnotatedString(message.text))
+                                    copied = true
+                                }) {
+                                    Text(if (copied) "Copied" else "Copy", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                            SelectionContainer {
+                                Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }
