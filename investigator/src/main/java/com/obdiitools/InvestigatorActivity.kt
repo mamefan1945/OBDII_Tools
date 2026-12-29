@@ -4,8 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +44,26 @@ class InvestigatorActivity : ComponentActivity() {
     private val aiViewModel: InvestigatorAiViewModel by viewModels()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { OBDIITheme { InvestigatorApp(mainViewModel, aiViewModel) } }
+        // Match MainActivity: draw edge-to-edge, then inset content below.
+        enableEdgeToEdge()
+        setContent {
+            OBDIITheme {
+                // Root safe-drawing padding: reused app screens zero their
+                // Scaffold insets because the main app's Scaffold pads them,
+                // and the AI/home screens have no inset handling of their
+                // own. Padding here (which consumes the insets, so nested
+                // Scaffolds/TopAppBars don't double-pad) keeps every screen
+                // clear of the status bar, nav bar, and keyboard.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .safeDrawingPadding(),
+                ) {
+                    InvestigatorApp(mainViewModel, aiViewModel)
+                }
+            }
+        }
     }
 }
 
