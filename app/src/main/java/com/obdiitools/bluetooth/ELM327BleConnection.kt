@@ -523,10 +523,20 @@ class ELM327BleConnection(
             AppLogger.i(TAG, "CAN monitor adapter=$adapterIdentity protocol=$activeProtocol")
 
             prepareForCommand()
-            sendRaw("ATS1")
-            readResponseLines(800)
-            sendRaw("ATH1")
-            readResponseLines(800)
+            // Normal polling / Mode 21 probes leave a CAN receive filter
+            // active (ATCRA 7E8 / 760), suppressing all periodic broadcast
+            // frames in ATMA. Force 11-bit 500k CAN and zero the CAN
+            // filter/mask (accept all IDs); bare ATCRA is rejected by some
+            // BLE adapters, so it is not used to clear filtering.
+            for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
+                sendRaw(command)
+                val setupResponse = readResponseLines(800)
+                AppLogger.i(
+                    TAG,
+                    "CAN monitor setup $command -> " +
+                        setupResponse.joinToString("|").ifBlank { "<no response>" },
+                )
+            }
             sendRaw("ATMA")
             while (currentCoroutineContext().isActive) {
                 try {
@@ -570,10 +580,15 @@ class ELM327BleConnection(
                 runCatching {
                     sendRaw("\r")
                     readResponseLines(1800)
-                    sendRaw("ATS0")
-                    readResponseLines(800)
-                    sendRaw("ATH0")
-                    readResponseLines(800)
+                    // Restore functional OBD state so polling resumes with
+                    // the engine response filter, functional header, auto
+                    // flow control/protocol, and normal formatting.
+                    for (command in listOf(
+                        "ATCRA 7E8", "ATFCSM0", "ATSH 7DF", "ATSP0", "ATCAF1", "ATH0", "ATS0",
+                    )) {
+                        sendRaw(command)
+                        readResponseLines(800)
+                    }
                 }
             }
         }

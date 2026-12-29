@@ -217,16 +217,21 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
 
     /**
      * Streams raw CAN frames via ELM327 ATMA (Monitor All).
-     * Temporarily enables headers (ATH1) and spaces (ATS1) for parseable output.
-     * Cancelled when the collecting coroutine is cancelled; restores ELM327 state in finally.
+     * Normal polling and Nissan Mode 21 probes leave a CAN receive filter
+     * active (ATCRA 7E8 / 760), which suppresses every periodic broadcast
+     * frame in monitor mode. Force 11-bit 500k CAN and zero the CAN
+     * filter/mask (accept all IDs) before ATMA; bare ATCRA is rejected by
+     * some adapters, so it is not used to clear filtering. Headers/spaces
+     * are enabled for parseable output. Cancelled when the collecting
+     * coroutine is cancelled; functional OBD adapter state is restored in
+     * finally so subsequent polling is unaffected.
      */
     override fun canMonitorFlow(): Flow<String> = flow {
-        sendRaw("ATS1")
-        Thread.sleep(100)
-        drainInput()
-        sendRaw("ATH1")
-        Thread.sleep(100)
-        drainInput()
+        for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
+            sendRaw(command)
+            Thread.sleep(100)
+            drainInput()
+        }
         sendRaw("ATMA")
 
         val sb = StringBuilder()
@@ -256,12 +261,15 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
                 outputStream.flush()
                 Thread.sleep(400)
                 drainInput()
-                sendRaw("ATS0")
-                Thread.sleep(100)
-                drainInput()
-                sendRaw("ATH0")
-                Thread.sleep(100)
-                drainInput()
+                // Restore functional OBD state: engine response filter,
+                // functional header, auto flow control/protocol, formatting.
+                for (command in listOf(
+                    "ATCRA 7E8", "ATFCSM0", "ATSH 7DF", "ATSP0", "ATCAF1", "ATH0", "ATS0",
+                )) {
+                    sendRaw(command)
+                    Thread.sleep(100)
+                    drainInput()
+                }
             }
         }
     }.flowOn(Dispatchers.IO)
