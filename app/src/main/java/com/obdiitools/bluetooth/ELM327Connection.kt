@@ -15,6 +15,8 @@ import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
 
+private val FRAME_LINE_REGEX = Regex("(?i)^[0-9A-F]{3,8}(?:\\s+[0-9A-F]{2}){1,8}$")
+
 class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
 
     private val outputStream: OutputStream = socket.outputStream
@@ -227,32 +229,64 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
      * finally so subsequent polling is unaffected.
      */
     override fun canMonitorFlow(): Flow<String> = flow {
-        for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
-            sendRaw(command)
-            Thread.sleep(100)
-            drainInput()
-        }
-        sendRaw("ATMA")
-
+        val policy = AtmaRestartPolicy()
         val sb = StringBuilder()
         try {
             while (currentCoroutineContext().isActive) {
-                if (inputStream.available() > 0) {
-                    val b = inputStream.read()
-                    if (b == -1) throw java.io.IOException("Adapter input stream closed (EOF)")
-                    val c = b.toChar()
-                    when {
-                        c == '\n' || c == '\r' -> {
-                            val line = sb.toString().trim()
-                            if (line.isNotBlank() && !line.startsWith(">")) emit(line)
-                            sb.clear()
-                        }
-                        c == '>' -> throw java.io.IOException("Adapter returned to command prompt; ATMA stopped")
-                        else -> sb.append(c)
-                    }
-                } else {
-                    delay(5)
+                // (Re-)apply monitor setup every start: a clone adapter that
+                // bailed out of ATMA may also have dropped filter/protocol.
+                for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
+                    sendRaw(command)
+                    Thread.sleep(100)
+                    drainInput()
                 }
+                sendRaw("ATMA")
+                var framesSinceStart = 0
+                var stopReason: String? = null
+                var lastAdapterLine = ""
+                while (currentCoroutineContext().isActive && stopReason == null) {
+                    if (inputStream.available() > 0) {
+                        val b = inputStream.read()
+                        if (b == -1) throw java.io.IOException(
+                            "Adapter input stream closed (EOF) during ATMA; " +
+                                "restarts=${policy.restartCount}; last_adapter_text=$lastAdapterLine"
+                        )
+                        val c = b.toChar()
+                        when {
+                            c == '\n' || c == '\r' -> {
+                                val line = sb.toString().trim()
+                                if (line.isNotBlank() && !line.startsWith(">")) {
+                                    val upper = line.uppercase()
+                                    if (upper.contains("BUFFER FULL") || upper == "STOPPED") {
+                                        // Prompt follows; wait for it, then restart.
+                                        lastAdapterLine = line
+                                    } else {
+                                        emit(line)
+                                        if (line.matches(FRAME_LINE_REGEX)) framesSinceStart++
+                                    }
+                                }
+                                sb.clear()
+                            }
+                            c == '>' -> {
+                                sb.clear()
+                                stopReason = lastAdapterLine.ifBlank { "adapter returned to command prompt" }
+                            }
+                            else -> sb.append(c)
+                        }
+                    } else {
+                        delay(5)
+                    }
+                }
+                if (!currentCoroutineContext().isActive) break
+                val reason = stopReason ?: break
+                if (!policy.onStreamStopped(framesSinceStart)) {
+                    throw java.io.IOException(
+                        "ATMA stopped repeatedly with no frames; restarts=${policy.restartCount}; " +
+                            "last stop: $reason"
+                    )
+                }
+                emit(atmaRestartStatusLine(policy.restartCount, reason))
+                delay(250)
             }
         } finally {
             runCatching {

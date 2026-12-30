@@ -2851,8 +2851,15 @@ class OBDRepository @Inject constructor(
         }
     }
 
+    private val _canMonitorRestartCount = MutableStateFlow(0)
+    /** Cumulative ATMA auto-restarts this session (clone adapters bail out under full-bus ATMA). */
+    val canMonitorRestartCount: StateFlow<Int> = _canMonitorRestartCount.asStateFlow()
+
     fun canMonitorFlow(): Flow<CanFrame> =
-        (connection?.canMonitorFlow() ?: emptyFlow()).mapNotNull { CanFrame.parse(it) }
+        (connection?.canMonitorFlow() ?: emptyFlow()).mapNotNull { line ->
+            parseAtmaRestartCount(line)?.let { _canMonitorRestartCount.value += 1; return@mapNotNull null }
+            CanFrame.parse(line)
+        }
 
     suspend fun queryUds(ecuAddress: String, did: String): UdsResponse {
         if (!ecuAddress.matches(Regex("(?i)^[0-9A-F]{3}$")) ||

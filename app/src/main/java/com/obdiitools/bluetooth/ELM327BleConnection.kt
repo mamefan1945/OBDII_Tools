@@ -515,64 +515,91 @@ class ELM327BleConnection(
         val droppedStart = monitorDroppedNotificationCount.get()
         var adapterIdentity = "<not queried>"
         var activeProtocol = "<not queried>"
+        val policy = AtmaRestartPolicy()
         try {
-            // Capture adapter/protocol identity before entering the raw monitor.
-            // These are read-only ELM commands and do not force a CAN protocol.
             adapterIdentity = readMonitorAtCommand("ATI")
             activeProtocol = readMonitorAtCommand("ATDPN")
             AppLogger.i(TAG, "CAN monitor adapter=$adapterIdentity protocol=$activeProtocol")
 
-            prepareForCommand()
-            // Normal polling / Mode 21 probes leave a CAN receive filter
-            // active (ATCRA 7E8 / 760), suppressing all periodic broadcast
-            // frames in ATMA. Force 11-bit 500k CAN and zero the CAN
-            // filter/mask (accept all IDs); bare ATCRA is rejected by some
-            // BLE adapters, so it is not used to clear filtering.
-            for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
-                sendRaw(command)
-                val setupResponse = readResponseLines(800)
-                AppLogger.i(
-                    TAG,
-                    "CAN monitor setup $command -> " +
-                        setupResponse.joinToString("|").ifBlank { "<no response>" },
-                )
-            }
-            sendRaw("ATMA")
             while (currentCoroutineContext().isActive) {
-                try {
-                    val bytes = withTimeout(200) { rxChannel.receive() }
-                    for (b in bytes) {
-                        val c = b.toInt().toChar()
-                        when {
-                            c == '\n' || c == '\r' -> {
-                                val line = sb.toString().trim()
-                                if (line.isNotBlank() && !line.startsWith(">")) {
-                                    if (!line.matches(Regex("(?i)^[0-9A-F]{3,8}(?:\\s+[0-9A-F]{2}){1,8}$"))) {
-                                        recentAdapterLines.addLast(line)
-                                        while (recentAdapterLines.size > 6) recentAdapterLines.removeFirst()
+                prepareForCommand()
+                // Normal polling / Mode 21 probes leave a CAN receive filter
+                // active (ATCRA 7E8 / 760), suppressing all periodic broadcast
+                // frames in ATMA. Force 11-bit 500k CAN and zero the CAN
+                // filter/mask (accept all IDs); bare ATCRA is rejected by some
+                // BLE adapters, so it is not used to clear filtering. Re-apply
+                // on every restart: a bail-out may drop filter/protocol.
+                for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
+                    sendRaw(command)
+                    val setupResponse = readResponseLines(800)
+                    AppLogger.i(
+                        TAG,
+                        "CAN monitor setup $command -> " +
+                            setupResponse.joinToString("|").ifBlank { "<no response>" },
+                    )
+                }
+                sendRaw("ATMA")
+                var framesSinceStart = 0
+                var stopReason: String? = null
+                while (currentCoroutineContext().isActive && stopReason == null) {
+                    try {
+                        val bytes = withTimeout(200) { rxChannel.receive() }
+                        for (b in bytes) {
+                            val c = b.toInt().toChar()
+                            when {
+                                c == '\n' || c == '\r' -> {
+                                    val line = sb.toString().trim()
+                                    if (line.isNotBlank() && !line.startsWith(">")) {
+                                        val upper = line.uppercase()
+                                        if (upper.contains("BUFFER FULL") || upper == "STOPPED") {
+                                            recentAdapterLines.addLast(line)
+                                            while (recentAdapterLines.size > 6) recentAdapterLines.removeFirst()
+                                        } else {
+                                            if (!line.matches(Regex("(?i)^[0-9A-F]{3,8}(?:\\s+[0-9A-F]{2}){1,8}$"))) {
+                                                recentAdapterLines.addLast(line)
+                                                while (recentAdapterLines.size > 6) recentAdapterLines.removeFirst()
+                                            } else {
+                                                framesSinceStart++
+                                            }
+                                            emit(line)
+                                        }
                                     }
-                                    emit(line)
+                                    sb.clear()
                                 }
-                                sb.clear()
+                                c == '>' -> {
+                                    sb.clear()
+                                    stopReason = recentAdapterLines.lastOrNull()
+                                        ?.takeIf { it.uppercase().contains("BUFFER FULL") || it.uppercase() == "STOPPED" }
+                                        ?: "adapter returned to command prompt"
+                                }
+                                else -> sb.append(c)
                             }
-                            c == '>' -> {
-                                val notifications = monitorNotificationCount.get() - notificationStart
-                                val dropped = monitorDroppedNotificationCount.get() - droppedStart
-                                val trailing = sb.toString().trim().ifBlank { "<empty>" }
-                                val adapterText = recentAdapterLines.joinToString("|").ifBlank { "<none>" }
-                                responseDesynchronized = false
-                                throw java.io.IOException(
-                                    "Adapter returned to command prompt during ATMA; " +
-                                        "adapter=$adapterIdentity; protocol=$activeProtocol; " +
-                                        "BLE notifications=$notifications; dropped=$dropped; " +
-                                        "recent_adapter_text=$adapterText; partial_line=$trailing"
-                                )
-                            }
-                            else -> sb.append(c)
                         }
+                    } catch (_: TimeoutCancellationException) { /* no data in 200ms, continue */ }
+                    catch (_: ClosedReceiveChannelException) {
+                        throw java.io.IOException(
+                            "BLE receive channel closed during ATMA; restarts=${policy.restartCount}; " +
+                                "adapter=$adapterIdentity; protocol=$activeProtocol"
+                        )
                     }
-                } catch (_: TimeoutCancellationException) { /* no data in 200ms, continue */ }
-                catch (_: ClosedReceiveChannelException) { break }
+                }
+                if (!currentCoroutineContext().isActive) break
+                val reason = stopReason ?: break
+                if (!policy.onStreamStopped(framesSinceStart)) {
+                    val notifications = monitorNotificationCount.get() - notificationStart
+                    val dropped = monitorDroppedNotificationCount.get() - droppedStart
+                    val adapterText = recentAdapterLines.joinToString("|").ifBlank { "<none>" }
+                    responseDesynchronized = false
+                    throw java.io.IOException(
+                        "ATMA stopped repeatedly with no frames; restarts=${policy.restartCount}; " +
+                            "last stop: $reason; adapter=$adapterIdentity; protocol=$activeProtocol; " +
+                            "BLE notifications=$notifications; dropped=$dropped; " +
+                            "recent_adapter_text=$adapterText"
+                    )
+                }
+                responseDesynchronized = false
+                emit(atmaRestartStatusLine(policy.restartCount, reason))
+                delay(250)
             }
         } finally {
             // Do not attempt adapter-state restoration after an unexpected disconnect.

@@ -279,6 +279,7 @@ class CanMonitorViewModel @Inject constructor(
         }
         monitorRunNumber += 1
         recordCaptureEvent("MONITOR_START", "run=$monitorRunNumber")
+        val restartsBefore = repository.canMonitorRestartCount.value
         val pauseLease = acquirePollingPause()
         monitorJob = viewModelScope.launch(Dispatchers.IO) {
             val elapsedTicker = launch {
@@ -299,6 +300,8 @@ class CanMonitorViewModel @Inject constructor(
             }
             try {
                 repository.canMonitorFlow().collect { frame ->
+                    val restarts = repository.canMonitorRestartCount.value - restartsBefore
+                    if (restarts > 0) _monitorStatus.value = "Listening (ATMA restarts: $restarts)"
                     recordCaptureFrame(frame)
                     // Raw frame buffer (newest first, capped at MAX_FRAMES)
                     val cur = _frames.value
@@ -330,7 +333,7 @@ class CanMonitorViewModel @Inject constructor(
                 connectionWatcher.cancel()
                 elapsedTicker.cancel()
                 recordCaptureEvent("MONITOR_STREAM_END", _monitorStatus.value)
-                if (_monitorStatus.value == "Listening") _monitorStatus.value = "Stream ended"
+                if (_monitorStatus.value.startsWith("Listening")) _monitorStatus.value = "Stream ended"
                 finishMonitoring(pauseLease)
             }
         }
@@ -341,7 +344,7 @@ class CanMonitorViewModel @Inject constructor(
         monitorJob?.cancel()
         monitorJob = null
         _isMonitoring.value = false
-        if (_monitorStatus.value == "Listening") _monitorStatus.value = "Stopped"
+        if (_monitorStatus.value.startsWith("Listening")) _monitorStatus.value = "Stopped"
         releaseActivePollingPause()
     }
 

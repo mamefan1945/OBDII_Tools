@@ -85,6 +85,7 @@ class WheelHuntViewModel @Inject constructor(
             val frames = mutableListOf<CanFrame>()
             var error: String? = null
             val started = SystemClock.elapsedRealtime()
+            val restartsBefore = repository.canMonitorRestartCount.value
             repository.pausePolling()
             try {
                 withTimeoutOrNull(PRESENCE_MS) {
@@ -120,7 +121,9 @@ class WheelHuntViewModel @Inject constructor(
                         "${frames.size} frames seen but no 284/285/29A/29B. Wheel speeds are not on the " +
                             "documented IDs on this bus; share diagnostics so the top IDs can be analyzed."
                 },
-                verdict = WheelSpeedHunt.verdictText(presence, _state.value.rolling),
+                verdict = WheelSpeedHunt.verdictText(presence, _state.value.rolling) +
+                    "\nATMA restarts during presence test: " +
+                    "${repository.canMonitorRestartCount.value - restartsBefore}",
             )
             persistVerdict()
         }
@@ -146,6 +149,7 @@ class WheelHuntViewModel @Inject constructor(
             var lastRear: CanFrame? = null
             var lastPid0d: Double? = null
             var frameCount = 0
+            val restartsBefore = repository.canMonitorRestartCount.value
             val started = SystemClock.elapsedRealtime()
             try {
                 // ATMA monopolizes the adapter, so PID 0D is sampled between
@@ -209,7 +213,9 @@ class WheelHuntViewModel @Inject constructor(
                 liveFrames = frameCount,
                 status = "Rolling capture done: ${samples.size} samples, $frameCount frames. " +
                     "Copy the verdict or share diagnostics (bundle includes this capture).",
-                verdict = WheelSpeedHunt.verdictText(_state.value.presence, rolling),
+                verdict = WheelSpeedHunt.verdictText(_state.value.presence, rolling) +
+                    "\nATMA restarts during rolling capture: " +
+                    "${repository.canMonitorRestartCount.value - restartsBefore}",
             )
             persistVerdict()
         }
