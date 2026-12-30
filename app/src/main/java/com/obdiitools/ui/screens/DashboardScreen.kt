@@ -40,6 +40,7 @@ import com.obdiitools.obd.AllPidDefinitions
 import com.obdiitools.obd.ConnectionState
 import com.obdiitools.obd.OBDData
 import com.obdiitools.obd.MazdaCx5DashboardData
+import com.obdiitools.obd.NissanWheelSpeeds
 import com.obdiitools.ui.components.CircularGauge
 import com.obdiitools.ui.components.ConnectionStatusBar
 import com.obdiitools.ui.components.ConnectDevicePrompt
@@ -70,6 +71,7 @@ fun DashboardScreen(
     val connectionState by viewModel.connectionState.collectAsState()
     val data by viewModel.obdData.collectAsState()
     val mazdaCx5Data by viewModel.mazdaCx5DashboardData.collectAsState()
+    val nissanWheelSpeeds by viewModel.nissanWheelSpeeds.collectAsState()
     val vehicleSpeed by viewModel.vehicleSpeed.collectAsState()
     val livePidValues by viewModel.livePidValues.collectAsState()
     val confirmedPids by viewModel.confirmedPids.collectAsState()
@@ -141,6 +143,7 @@ private fun DashboardContent(
 
         ConnectionStatusBar(state = connectionState)
         mazdaCx5Data?.let { MazdaTransmissionDashboardCard(it, data.ambientTempC, prefs) }
+        nissanWheelSpeeds?.let { NissanWheelSpeedCard(it, prefs) }
         HorizontalDivider(color = SurfaceBorder, modifier = Modifier.padding(horizontal = 20.dp))
         Spacer(Modifier.height(20.dp))
 
@@ -470,6 +473,38 @@ private fun DashboardContent(
         }
 
         Spacer(Modifier.height(16.dp))
+    }
+}
+
+
+@Composable
+private fun NissanWheelSpeedCard(speeds: NissanWheelSpeeds, prefs: UserPreferences) {
+    fun fmt(kph: Double?): String = kph?.let {
+        val v = if (prefs.speedUnit.symbol == "mph") it * 0.621371 else it
+        "%.1f %s".format(v, prefs.speedUnit.symbol)
+    } ?: "--"
+    Spacer(Modifier.height(16.dp))
+    GlassCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        accentColor = NeonCyan,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("NISSAN WHEEL SPEEDS (ABS 284/285)", fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold, fontSize = 10.sp, color = NeonCyan,
+                letterSpacing = 1.5.sp)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                StatItem("FRONT LEFT", fmt(speeds.frontLeftKph), NeonCyan)
+                StatItem("FRONT RIGHT", fmt(speeds.frontRightKph), NeonCyan)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                StatItem("REAR LEFT", fmt(speeds.rearLeftKph), NeonOrange)
+                StatItem("REAR RIGHT", fmt(speeds.rearRightKph), NeonOrange)
+            }
+            Text(
+                "mean ${fmt(speeds.meanKph)} · spread ${fmt(speeds.spreadKph)}",
+                fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TextSecondary,
+            )
+        }
     }
 }
 

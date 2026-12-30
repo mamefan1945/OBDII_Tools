@@ -424,6 +424,35 @@ class SessionRepository @Inject constructor(
         }
     }
 
+    suspend fun recordNissanWheelSpeeds(
+        speeds: com.obdiitools.obd.NissanWheelSpeeds,
+        expectedSessionId: Long? = null,
+    ) = mutex.withLock {
+        val sessionId = currentSessionId ?: return@withLock
+        if (expectedSessionId != null && sessionId != expectedSessionId) return@withLock
+        if (speeds.meanKph == null) return@withLock
+        val now = speeds.capturedAtMs
+        val nearbyPoint = dao.findNearbyObdPoint(sessionId, now, SESSION_POINT_MATCH_WINDOW_MS)
+        if (nearbyPoint != null) {
+            dao.updatePointWithNissanWheelSpeeds(
+                nearbyPoint.id, speeds.frontLeftKph, speeds.frontRightKph,
+                speeds.rearLeftKph, speeds.rearRightKph, now,
+            )
+        } else {
+            dao.insertDataPoint(
+                SessionDataPoint(
+                    sessionId = sessionId,
+                    timestampMs = now,
+                    nissanFrontLeftWheelSpeedKph = speeds.frontLeftKph,
+                    nissanFrontRightWheelSpeedKph = speeds.frontRightKph,
+                    nissanRearLeftWheelSpeedKph = speeds.rearLeftKph,
+                    nissanRearRightWheelSpeedKph = speeds.rearRightKph,
+                    nissanWheelSpeedTimestampMs = now,
+                )
+            )
+        }
+    }
+
     suspend fun recordCvtData(
         data: CVTData,
         capturedAtMs: Long = System.currentTimeMillis(),

@@ -219,6 +219,7 @@ class InvestigatorAiViewModel @Inject constructor(
                 "nissan_cvt_data" to repository.nissanCvt7Data.value.toString(),
                 "nissan_cvt_status" to repository.nissanCvt7Status.value,
                 "nissan_cvt_ecu" to (repository.nissanCvt7EcuAddress.value ?: "unknown"),
+                "nissan_wheel_speeds" to (repository.nissanWheelSpeeds.value?.toString() ?: "not available"),
                 "mazda_dashboard_data" to (repository.mazdaCx5DashboardData.value?.toString() ?: "not available"),
                 "note" to "VIN and Bluetooth hardware address are deliberately excluded."
             )

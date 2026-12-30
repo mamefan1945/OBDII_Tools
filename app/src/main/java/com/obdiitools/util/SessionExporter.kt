@@ -148,6 +148,10 @@ object SessionExporter {
             "mazda_rear_left_wheel_speed_kph", "mazda_rear_right_wheel_speed_kph",
             "mazda_wheel_speed_count", "mazda_wheel_speed_mean_kph",
             "mazda_wheel_speed_spread_kph",
+            "nissan_front_left_wheel_speed_kph", "nissan_front_right_wheel_speed_kph",
+            "nissan_rear_left_wheel_speed_kph", "nissan_rear_right_wheel_speed_kph",
+            "nissan_wheel_speed_mean_kph", "nissan_wheel_speed_spread_kph",
+            "nissan_wheel_speed_timestamp_ms",
         )
         if (options.includeDiagnostics) columns += listOf("diagnostic_event_type", "diagnostic_event_detail")
         if (options.includeGps) {
@@ -225,6 +229,22 @@ object SessionExporter {
                     wheelSpeeds.size.toString(),
                     wheelMean?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                     wheelSpread?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                )
+                val nissanSpeeds = listOfNotNull(
+                    pt.nissanFrontLeftWheelSpeedKph, pt.nissanFrontRightWheelSpeedKph,
+                    pt.nissanRearLeftWheelSpeedKph, pt.nissanRearRightWheelSpeedKph,
+                )
+                row += listOf(
+                    pt.nissanFrontLeftWheelSpeedKph?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.nissanFrontRightWheelSpeedKph?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.nissanRearLeftWheelSpeedKph?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.nissanRearRightWheelSpeedKph?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    nissanSpeeds.takeIf { it.size == 4 }?.average()
+                        ?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    nissanSpeeds.takeIf { it.size == 4 }
+                        ?.let { it.maxOrNull()!! - it.minOrNull()!! }
+                        ?.let { "%.3f".format(Locale.US, it) }.orEmpty(),
+                    pt.nissanWheelSpeedTimestampMs?.toString().orEmpty(),
                 )
             }
             if (options.includeDiagnostics) row += listOf(

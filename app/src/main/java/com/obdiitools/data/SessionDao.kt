@@ -126,6 +126,20 @@ interface SessionDao {
         frontLeftKph: Int?, frontRightKph: Int?, rearLeftKph: Int?, rearRightKph: Int?,
     )
 
+    @Query("""
+        UPDATE session_data_points SET
+            nissanFrontLeftWheelSpeedKph = COALESCE(:frontLeftKph, nissanFrontLeftWheelSpeedKph),
+            nissanFrontRightWheelSpeedKph = COALESCE(:frontRightKph, nissanFrontRightWheelSpeedKph),
+            nissanRearLeftWheelSpeedKph = COALESCE(:rearLeftKph, nissanRearLeftWheelSpeedKph),
+            nissanRearRightWheelSpeedKph = COALESCE(:rearRightKph, nissanRearRightWheelSpeedKph),
+            nissanWheelSpeedTimestampMs = COALESCE(:timestampMs, nissanWheelSpeedTimestampMs)
+        WHERE id = :id
+    """)
+    suspend fun updatePointWithNissanWheelSpeeds(
+        id: Long, frontLeftKph: Double?, frontRightKph: Double?,
+        rearLeftKph: Double?, rearRightKph: Double?, timestampMs: Long?,
+    )
+
     @Query("UPDATE session_data_points SET diagnosticEventType = :eventType, diagnosticEventDetail = :detail WHERE id = :id")
     suspend fun updatePointWithDiagnosticEvent(id: Long, eventType: String, detail: String?)
 

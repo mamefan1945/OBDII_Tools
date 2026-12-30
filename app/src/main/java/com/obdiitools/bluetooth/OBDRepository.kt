@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -137,6 +138,10 @@ class OBDRepository @Inject constructor(
     val nissanCvt7Diagnostics: StateFlow<String> = _nissanCvt7Diagnostics.asStateFlow()
     private val _nissanCvt7EcuAddress = MutableStateFlow<String?>(null)
     val nissanCvt7EcuAddress: StateFlow<String?> = _nissanCvt7EcuAddress.asStateFlow()
+    private val _nissanWheelSpeeds = MutableStateFlow<com.obdiitools.obd.NissanWheelSpeeds?>(null)
+    /** Live Nissan ABS wheel speeds (284/285), null until first burst decodes. */
+    val nissanWheelSpeeds: StateFlow<com.obdiitools.obd.NissanWheelSpeeds?> = _nissanWheelSpeeds.asStateFlow()
+    private var nissanWheelSpeedJob: Job? = null
     @Volatile private var isNissanVehicle = false
     @Volatile private var cvtPollingSkippedEventSessionId: Long? = null
     private var nissanCvt7PollingJob: Job? = null
@@ -224,7 +229,9 @@ class OBDRepository @Inject constructor(
         isNissanVehicle = normalizedMake.equals("Nissan", ignoreCase = true)
         if (isNissanVehicle && connection?.isConnected == true) {
             startNissanCvt7SessionPolling()
+            startNissanWheelSpeedAcquisition()
         } else {
+            stopNissanWheelSpeedAcquisition()
             stopNissanCvt7SessionPolling()
             // Never silent: a real VIN whose identity is not Nissan means CVT
             // capture is off for this session. Log once per recording session
@@ -1599,7 +1606,7 @@ class OBDRepository @Inject constructor(
                     runCatching { preferencesRepository.setLastUsedAdapter(deviceInfo.name, deviceInfo.address, deviceInfo.isBle) }
                     _connectionState.value = ConnectionState.Connected(deviceInfo.name, deviceInfo.address)
                     startPolling()
-                    if (isNissanVehicle) startNissanCvt7SessionPolling()
+                    if (isNissanVehicle) { startNissanCvt7SessionPolling(); startNissanWheelSpeedAcquisition() }
                     candidateConnection = null
                 } catch (cancelled: CancellationException) {
                     pollingJob?.cancel()
@@ -1686,6 +1693,7 @@ class OBDRepository @Inject constructor(
     }
 
     fun disconnect() {
+        stopNissanWheelSpeedAcquisition()
         stopNissanCvt7SessionPolling()
         mazdaCx5PollingEnabled = false
         pollingJob?.cancel()
@@ -1856,6 +1864,59 @@ class OBDRepository @Inject constructor(
                 delay(1_000)
             }
         }
+    }
+
+
+    /**
+     * Nissan wheel speeds via short hardware-filtered ATMA bursts.
+     * Arbitration: ATMA monopolizes the adapter (SerializedOBDConnection mutex),
+     * so listen 1.2s, then release for 2.8s so CVT/live polling queries queued
+     * on the mutex run between bursts. Skipped entirely while pollingPaused
+     * (CAN monitor / wheel hunt / diagnostics own the adapter then).
+     * Correctness over rate: ~1 fresh four-wheel sample per 4s cycle.
+     */
+    private fun startNissanWheelSpeedAcquisition() {
+        if (!isNissanVehicle || connection?.isConnected != true || nissanWheelSpeedJob?.isActive == true) return
+        val connectedAdapter = connection ?: return
+        nissanWheelSpeedJob = scope.launch {
+            val filter = CanMonitorFilter.forIds(listOf(
+                com.obdiitools.obd.NissanWheelSpeedProtocol.FRONT_FRAME_ID,
+                com.obdiitools.obd.NissanWheelSpeedProtocol.REAR_FRAME_ID,
+            ))
+            var lastRecordedMs = 0L
+            while (isActive && connection === connectedAdapter && connectedAdapter.isConnected && isNissanVehicle) {
+                if (pollingPaused) { delay(500); continue }
+                try {
+                    withTimeoutOrNull(1_200) {
+                        canMonitorFlow(filter).collect { frame ->
+                            val id = frame.id.toIntOrNull(16) ?: return@collect
+                            val now = System.currentTimeMillis()
+                            val update = com.obdiitools.obd.NissanWheelSpeedProtocol.decode(
+                                id, frame.data.map { it.toByte() }.toByteArray(), now,
+                            ) ?: return@collect
+                            val merged = com.obdiitools.obd.NissanWheelSpeedProtocol.merge(
+                                _nissanWheelSpeeds.value, update,
+                            )
+                            _nissanWheelSpeeds.value = merged
+                            if (merged.meanKph != null && now - lastRecordedMs >= 2_000) {
+                                lastRecordedMs = now
+                                sessionRepository.recordNissanWheelSpeeds(merged, activeSessionId)
+                            }
+                        }
+                    }
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    // Adapter hiccup: next burst retries; stale data ages out in UI.
+                }
+                delay(2_800)
+            }
+        }
+    }
+
+    private fun stopNissanWheelSpeedAcquisition() {
+        nissanWheelSpeedJob?.cancel()
+        nissanWheelSpeedJob = null
+        _nissanWheelSpeeds.value = null
     }
 
     private fun stopNissanCvt7SessionPolling() {
