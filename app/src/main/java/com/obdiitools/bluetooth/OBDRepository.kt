@@ -17,6 +17,7 @@ import com.obdiitools.data.FuelPriceMode
 import com.obdiitools.data.PreferencesRepository
 import com.obdiitools.data.SessionRepository
 import com.obdiitools.data.TripSummary
+import com.obdiitools.data.VinWmi
 import com.obdiitools.obd.BluetoothDeviceInfo
 import com.obdiitools.obd.CanFrame
 import com.obdiitools.obd.ConnectionState
@@ -137,6 +138,7 @@ class OBDRepository @Inject constructor(
     private val _nissanCvt7EcuAddress = MutableStateFlow<String?>(null)
     val nissanCvt7EcuAddress: StateFlow<String?> = _nissanCvt7EcuAddress.asStateFlow()
     @Volatile private var isNissanVehicle = false
+    @Volatile private var cvtPollingSkippedEventSessionId: Long? = null
     private var nissanCvt7PollingJob: Job? = null
     private var lastNissanCvt7FailureEventAtMs = 0L
     private var lastNissanCvt7RoutingDiagnosticAtMs = 0L
@@ -172,7 +174,11 @@ class OBDRepository @Inject constructor(
     }
 
     fun setVehicleIdentity(vin: String?, make: String = "", model: String = "") {
-        val normalizedMake = make.trim()
+        // Defense in depth: if identity arrives with a VIN but blank make
+        // (online VIN decode failed), derive make from the VIN WMI so
+        // vehicle-specific capture is not silently disabled by a network
+        // hiccup. A decoded make always wins.
+        val normalizedMake = make.trim().ifBlank { VinWmi.makeForVin(vin).orEmpty() }
         val normalizedModel = model.trim()
         val normalized = vin.orEmpty().uppercase().filter { it.isLetterOrDigit() }
         val key = if (normalized.length == 17 && normalized != "00000000000000000") {
@@ -197,7 +203,7 @@ class OBDRepository @Inject constructor(
             capabilityProfilePreferences.getStringSet(it, emptySet())?.toSet()
         } ?: emptySet()
 
-        val isMazdaCx5 = make.equals("Mazda", ignoreCase = true) &&
+        val isMazdaCx5 = normalizedMake.equals("Mazda", ignoreCase = true) &&
             model.contains("CX-5", ignoreCase = true)
         if (mazdaCx5PollingEnabled != isMazdaCx5 || vehicleChanged) {
             mazdaCx5PollingEnabled = isMazdaCx5
@@ -215,11 +221,27 @@ class OBDRepository @Inject constructor(
             _mazdaCx5DashboardData.value = null
         }
 
-        isNissanVehicle = make.equals("Nissan", ignoreCase = true)
+        isNissanVehicle = normalizedMake.equals("Nissan", ignoreCase = true)
         if (isNissanVehicle && connection?.isConnected == true) {
             startNissanCvt7SessionPolling()
         } else {
             stopNissanCvt7SessionPolling()
+            // Never silent: a real VIN whose identity is not Nissan means CVT
+            // capture is off for this session. Log once per recording session
+            // (identity is re-applied on connect/decode, so throttle by session).
+            val sessionId = activeSessionId
+            if (normalized.length == 17 && sessionId != null &&
+                cvtPollingSkippedEventSessionId != sessionId
+            ) {
+                cvtPollingSkippedEventSessionId = sessionId
+                val detail = "make=${normalizedMake.ifBlank { "<blank>" }}; vinWmi=${normalized.take(3)}; " +
+                    "reason=vehicle identity is not Nissan; CVT capture disabled this session"
+                scope.launch {
+                    sessionRepository.recordDiagnosticEvent(
+                        "NISSAN_CVT7_POLLING_SKIPPED", detail, expectedSessionId = sessionId,
+                    )
+                }
+            }
         }
         refreshVehicleSpeedSelection()
     }

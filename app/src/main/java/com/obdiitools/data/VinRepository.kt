@@ -42,10 +42,19 @@ class VinRepository @Inject constructor(
                 }
                 recordVinEvent("VIN_READ_SUCCEEDED", "source=$lastVinSource; vin=$vin")
                 val decoded = decodeViaNhtsa(vin)
-                val info = (decoded ?: VinInfo(vin = vin)).copy(source = lastVinSource)
+                // A failed/blank online decode must not disable vehicle-specific
+                // capture (e.g. Nissan CVT7 polling keys off make). Fall back to
+                // the VIN's WMI for make; a successful decode always wins.
+                val wmiMake = if (decoded?.make.isNullOrBlank()) VinWmi.makeForVin(vin) else null
+                val base = decoded ?: VinInfo(vin = vin)
+                val info = base.copy(
+                    make = base.make.ifBlank { wmiMake.orEmpty() },
+                    source = lastVinSource,
+                )
                 recordVinEvent(
                     if (decoded != null && decoded.make.isNotBlank() && decoded.model.isNotBlank()) "VIN_DECODE_SUCCEEDED" else "VIN_DECODE_INCOMPLETE",
-                    "vin=$vin; make=${info.make}; model=${info.model}; year=${info.year}; decoder=NHTSA VPIC" + if (decoded == null) "; fallback=VIN only" else ""
+                    "vin=$vin; make=${info.make}; model=${info.model}; year=${info.year}; decoder=NHTSA VPIC" +
+                        if (wmiMake != null) "; makeSource=VIN WMI fallback" else if (decoded == null) "; fallback=VIN only" else ""
                 )
                 cached = info
                 info
