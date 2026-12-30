@@ -91,6 +91,7 @@ fun DashboardScreen(
             DashboardContent(
                 data = data,
                 mazdaCx5Data = mazdaCx5Data,
+                nissanWheelSpeeds = nissanWheelSpeeds,
                 vehicleSpeed = vehicleSpeed,
                 livePidValues = livePidValues,
                 confirmedPids = confirmedPids,
@@ -108,6 +109,7 @@ fun DashboardScreen(
 private fun DashboardContent(
     data: OBDData,
     mazdaCx5Data: MazdaCx5DashboardData?,
+    nissanWheelSpeeds: NissanWheelSpeeds?,
     vehicleSpeed: com.obdiitools.obd.VehicleSpeedReading?,
     livePidValues: Map<String, Float>,
     confirmedPids: Set<String>,
@@ -619,3 +621,4 @@ private fun StatItem(label: String, value: String, color: androidx.compose.ui.gr
         )
     }
 }
+
