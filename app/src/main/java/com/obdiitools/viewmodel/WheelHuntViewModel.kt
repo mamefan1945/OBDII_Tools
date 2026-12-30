@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.obdiitools.bluetooth.CanMonitorFilter
 import com.obdiitools.bluetooth.OBDRepository
 import com.obdiitools.data.DiagnosticsBundleService
 import com.obdiitools.data.GpsRepository
@@ -78,7 +79,7 @@ class WheelHuntViewModel @Inject constructor(
         if (job?.isActive == true) return
         _state.value = _state.value.copy(
             phase = Phase.PRESENCE_RUNNING,
-            status = "Listening unfiltered for ${PRESENCE_MS / 1000}s… stay parked.",
+            status = "Sniffing bus ${SNIFF_MS / 1000}s, then hardware-filtered wheel-frame capture… stay parked.",
             liveFrames = 0,
         )
         job = viewModelScope.launch(Dispatchers.IO) {
@@ -86,13 +87,33 @@ class WheelHuntViewModel @Inject constructor(
             var error: String? = null
             val started = SystemClock.elapsedRealtime()
             val restartsBefore = repository.canMonitorRestartCount.value
+            var filterNote = "unfiltered"
             repository.pausePolling()
             try {
-                withTimeoutOrNull(PRESENCE_MS) {
-                    repository.canMonitorFlow().collect { frame ->
-                        frames += frame
-                        if (frames.size % 50 == 0) {
-                            _state.value = _state.value.copy(liveFrames = frames.size)
+                // Brief unfiltered sniff for top-ID context. Full-bus ATMA
+                // overwhelms clone adapters, so the bulk of the test runs
+                // hardware-filtered to the wheel-frame pair only.
+                withTimeoutOrNull(SNIFF_MS) {
+                    repository.canMonitorFlow().collect { frame -> frames += frame }
+                }
+                val sniffIds = frames.map { it.id.uppercase() }.toSet()
+                val pair = if ("284" !in sniffIds && "285" !in sniffIds &&
+                    ("29A" in sniffIds || "29B" in sniffIds)
+                ) listOf("29A", "29B") else listOf("284", "285")
+                val filter = CanMonitorFilter.forHexIds(pair)
+                filterNote = "sniff ${SNIFF_MS / 1000}s unfiltered + filtered ${pair.joinToString("/")} (${filter.describe()})"
+                _state.value = _state.value.copy(
+                    status = "Filtered capture ${pair.joinToString("/")}… stay parked.",
+                    liveFrames = frames.size,
+                )
+                val remaining = PRESENCE_MS - (SystemClock.elapsedRealtime() - started)
+                if (remaining > 0) {
+                    withTimeoutOrNull(remaining) {
+                        repository.canMonitorFlow(filter).collect { frame ->
+                            frames += frame
+                            if (frames.size % 50 == 0) {
+                                _state.value = _state.value.copy(liveFrames = frames.size)
+                            }
                         }
                     }
                 }
@@ -122,6 +143,7 @@ class WheelHuntViewModel @Inject constructor(
                             "documented IDs on this bus; share diagnostics so the top IDs can be analyzed."
                 },
                 verdict = WheelSpeedHunt.verdictText(presence, _state.value.rolling) +
+                    "\nPresence capture mode: $filterNote" +
                     "\nATMA restarts during presence test: " +
                     "${repository.canMonitorRestartCount.value - restartsBefore}",
             )
@@ -150,6 +172,7 @@ class WheelHuntViewModel @Inject constructor(
             var lastPid0d: Double? = null
             var frameCount = 0
             val restartsBefore = repository.canMonitorRestartCount.value
+            val rollingFilter = CanMonitorFilter.forHexIds(listOf(frontId, rearId))
             val started = SystemClock.elapsedRealtime()
             try {
                 // ATMA monopolizes the adapter, so PID 0D is sampled between
@@ -158,7 +181,7 @@ class WheelHuntViewModel @Inject constructor(
                     repository.pausePolling()
                     try {
                         withTimeoutOrNull(BURST_MS) {
-                            repository.canMonitorFlow().collect { frame ->
+                            repository.canMonitorFlow(rollingFilter).collect { frame ->
                                 frameCount++
                                 val id = frame.id.uppercase()
                                 if (id == frontId) lastFront = frame
@@ -214,6 +237,7 @@ class WheelHuntViewModel @Inject constructor(
                 status = "Rolling capture done: ${samples.size} samples, $frameCount frames. " +
                     "Copy the verdict or share diagnostics (bundle includes this capture).",
                 verdict = WheelSpeedHunt.verdictText(_state.value.presence, rolling) +
+                    "\nRolling capture filter: ${rollingFilter.describe()} ($frontId/$rearId)" +
                     "\nATMA restarts during rolling capture: " +
                     "${repository.canMonitorRestartCount.value - restartsBefore}",
             )
@@ -278,6 +302,7 @@ class WheelHuntViewModel @Inject constructor(
 
     companion object {
         const val PRESENCE_MS = 15_000L
+        const val SNIFF_MS = 3_000L
         const val ROLLING_MS = 45_000L
         const val BURST_MS = 4_000L
     }

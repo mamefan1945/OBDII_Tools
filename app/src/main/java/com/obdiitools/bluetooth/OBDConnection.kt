@@ -22,6 +22,6 @@ interface OBDConnection {
     suspend fun pingEcu(address: String): String
     suspend fun queryFreezeFrame(pid: String): String
     suspend fun querySupportedPids(): Set<String>
-    fun canMonitorFlow(): Flow<String>
+    fun canMonitorFlow(filter: CanMonitorFilter? = null): Flow<String>
     fun close()
 }

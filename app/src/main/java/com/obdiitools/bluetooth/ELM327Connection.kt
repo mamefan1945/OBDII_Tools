@@ -228,14 +228,14 @@ class ELM327Connection(private val socket: BluetoothSocket) : OBDConnection {
      * coroutine is cancelled; functional OBD adapter state is restored in
      * finally so subsequent polling is unaffected.
      */
-    override fun canMonitorFlow(): Flow<String> = flow {
+    override fun canMonitorFlow(filter: CanMonitorFilter?): Flow<String> = flow {
         val policy = AtmaRestartPolicy()
         val sb = StringBuilder()
         try {
             while (currentCoroutineContext().isActive) {
                 // (Re-)apply monitor setup every start: a clone adapter that
                 // bailed out of ATMA may also have dropped filter/protocol.
-                for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
+                for (command in listOf("ATSP6") + (filter?.setupCommands() ?: listOf("ATCF 000", "ATCM 000")) + listOf("ATS1", "ATH1")) {
                     sendRaw(command)
                     Thread.sleep(100)
                     drainInput()

@@ -39,9 +39,9 @@ class SerializedOBDConnection(
     override suspend fun querySupportedPids(): Set<String> =
         withTransaction { querySupportedPids() }
 
-    override fun canMonitorFlow(): Flow<String> = flow {
+    override fun canMonitorFlow(filter: CanMonitorFilter?): Flow<String> = flow {
         mutex.withLock {
-            delegate.canMonitorFlow().collect { emit(it) }
+            delegate.canMonitorFlow(filter).collect { emit(it) }
         }
     }
 

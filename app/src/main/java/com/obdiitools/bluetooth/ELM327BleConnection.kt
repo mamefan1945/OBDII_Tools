@@ -508,7 +508,7 @@ class ELM327BleConnection(
         supported
     }
 
-    override fun canMonitorFlow(): Flow<String> = flow {
+    override fun canMonitorFlow(filter: CanMonitorFilter?): Flow<String> = flow {
         val sb = StringBuilder()
         val recentAdapterLines = ArrayDeque<String>()
         val notificationStart = monitorNotificationCount.get()
@@ -529,7 +529,7 @@ class ELM327BleConnection(
                 // filter/mask (accept all IDs); bare ATCRA is rejected by some
                 // BLE adapters, so it is not used to clear filtering. Re-apply
                 // on every restart: a bail-out may drop filter/protocol.
-                for (command in listOf("ATSP6", "ATCF 000", "ATCM 000", "ATS1", "ATH1")) {
+                for (command in listOf("ATSP6") + (filter?.setupCommands() ?: listOf("ATCF 000", "ATCM 000")) + listOf("ATS1", "ATH1")) {
                     sendRaw(command)
                     val setupResponse = readResponseLines(800)
                     AppLogger.i(
