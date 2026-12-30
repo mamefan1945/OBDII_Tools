@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -58,7 +59,9 @@ import com.obdiitools.ui.theme.NeonYellow
 import com.obdiitools.ui.theme.SurfaceBorder
 import com.obdiitools.ui.theme.TextPrimary
 import com.obdiitools.ui.theme.TextSecondary
+import com.obdiitools.data.DiagnosticsBundleService
 import com.obdiitools.viewmodel.DeepScanViewModel
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -77,6 +80,14 @@ fun DeepScanScreen(
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
     val report = buildDeepScanReport(scanState, includeMazdaDetails = isMazdaVehicle)
+    // Persist for the one-tap diagnostics bundle.
+    LaunchedEffect(report) {
+        if (report.isNotBlank() && !scanState.isScanning) {
+            runCatching {
+                File(context.filesDir, DiagnosticsBundleService.DEEP_SCAN_REPORT_FILE).writeText(report)
+            }
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),

@@ -1,5 +1,6 @@
 package com.obdiitools
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -24,17 +25,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.obdiitools.ui.screens.BluetoothScreen
 import com.obdiitools.ui.screens.CanMonitorScreen
 import com.obdiitools.ui.screens.DeepScanScreen
 import com.obdiitools.ui.screens.LiveDataScreen
 import com.obdiitools.ui.screens.UdsScreen
+import com.obdiitools.ui.screens.WheelHuntScreen
+import com.obdiitools.viewmodel.DiagnosticsViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.compose.runtime.collectAsState
 import com.obdiitools.ui.theme.OBDIITheme
 import com.obdiitools.viewmodel.MainViewModel
 import dagger.hilt.android.AndroidEntryPoint
@@ -81,6 +88,7 @@ private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: Investiga
             onNavigateToVehicleDiscovery = { destination = "deep_scan" },
         )
         "can" -> CanMonitorScreen(onNavigateBack = { destination = "home" })
+        "wheel_hunt" -> WheelHuntScreen(onNavigateBack = { destination = "home" })
         "live" -> LiveDataScreen(onNavigateBack = { destination = "home" })
         "ai" -> InvestigatorAiScreen(aiViewModel)
         else -> Scaffold(topBar = { TopAppBar(title = { Text("OBD Investigator") }) }) { padding ->
@@ -99,6 +107,8 @@ private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: Investiga
                 InvestigatorAction("CAN bus monitor", "can") { destination = it }
                 InvestigatorAction("Live data", "live") { destination = it }
                 InvestigatorAction("AI vehicle investigator", "ai") { destination = it }
+                InvestigatorAction("Wheel-speed hunt wizard", "wheel_hunt") { destination = it }
+                ShareDiagnosticsButton()
                 Text(
                     "AI investigation uses Google Gemini through Firebase AI Logic free tier. It can request approved read-only OBD and UDS data directly from the connected adapter.",
                     style = MaterialTheme.typography.bodySmall,
@@ -113,4 +123,27 @@ private fun InvestigatorAction(label: String, route: String, onSelect: (String) 
     Button(onClick = { onSelect(route) }, modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp)) {
         Text(label)
     }
+}
+
+@Composable
+private fun ShareDiagnosticsButton(
+    viewModel: DiagnosticsViewModel = hiltViewModel(),
+) {
+    val state by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    LaunchedEffect(state.shareIntent) {
+        state.shareIntent?.let { intent ->
+            context.startActivity(Intent.createChooser(intent, "Share diagnostics"))
+            viewModel.consumeShareIntent()
+        }
+    }
+    Button(
+        onClick = { viewModel.shareDiagnostics() },
+        enabled = !state.building,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+    ) {
+        Text(if (state.building) "Building diagnostics bundle…" else "Share diagnostics bundle")
+    }
+    state.error?.let { Text("Bundle failed: $it", style = MaterialTheme.typography.bodySmall) }
 }
