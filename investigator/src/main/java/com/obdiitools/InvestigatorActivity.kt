@@ -113,6 +113,7 @@ private fun InvestigatorApp(mainViewModel: MainViewModel, aiViewModel: Investiga
                     "AI investigation uses Google Gemini through Firebase AI Logic free tier. It can request approved read-only OBD and UDS data directly from the connected adapter.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                BuildVersionFooter()
             }
         }
     }
@@ -146,4 +147,26 @@ private fun ShareDiagnosticsButton(
         Text(if (state.building) "Building diagnostics bundle…" else "Share diagnostics bundle")
     }
     state.error?.let { Text("Bundle failed: $it", style = MaterialTheme.typography.bodySmall) }
+}
+
+
+@Composable
+private fun BuildVersionFooter() {
+    val context = LocalContext.current
+    // versionName is 0.1.0-<CI run>; versionCode is 1_000_000 + run.
+    // Plain versionCode (not longVersionCode, API 28+) for minSdk 26.
+    val label = remember {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val versionName = info.versionName ?: "unknown"
+            val build = versionName.substringAfterLast('-').toIntOrNull()
+                ?: (info.versionCode - 1_000_000).takeIf { it > 0 }
+            if (build != null) "Build $build \u00b7 v$versionName" else "v$versionName"
+        }.getOrDefault("Build unknown")
+    }
+    Text(
+        label,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
