@@ -7,7 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SessionEntity::class, SessionDataPoint::class],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 abstract class OBDDatabase : RoomDatabase() {
@@ -56,6 +56,24 @@ abstract class OBDDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterManufacturerData TEXT NOT NULL DEFAULT ''")
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterModel TEXT NOT NULL DEFAULT ''")
                 database.execSQL("ALTER TABLE sessions ADD COLUMN adapterModelConfidence TEXT NOT NULL DEFAULT 'unknown'")
+            }
+        }
+
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN stftBank1Pct REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN ltftBank1Pct REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN stftBank2Pct REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN ltftBank2Pct REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN timingAdvanceDeg REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN intakeAirTempC INTEGER")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN throttleRelativePercent REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN throttleBPercent REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN throttleCommandedPercent REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN accelPedalDPercent REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN accelPedalEPercent REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN accelPedalFPercent REAL")
+                database.execSQL("ALTER TABLE session_data_points ADD COLUMN accelPedalRelativePercent REAL")
             }
         }
 

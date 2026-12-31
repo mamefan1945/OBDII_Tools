@@ -2139,7 +2139,7 @@ class OBDRepository @Inject constructor(
         // burst every fifth cycle. That burst starved the next speed request.
         val slowPids = filterPids(ELM327Protocol.SLOW_PIDS)
         if (slowPids.isNotEmpty() && !pollingPaused) {
-            val batchSize = minOf(2, slowPids.size)
+            val batchSize = minOf(3, slowPids.size)
             val batch = (0 until batchSize).map { offset ->
                 slowPids[(slowPidCursor + offset) % slowPids.size]
             }
@@ -2761,6 +2761,13 @@ class OBDRepository @Inject constructor(
                 ELM327Protocol.PID.O2_B2S2      -> current.copy(o2Bank2S2Volts = value as? Float)
                 ELM327Protocol.PID.OIL_TEMP     -> current.copy(oilTempC = value as? Int)
                 ELM327Protocol.PID.BARO_PRESSURE -> current.copy(baroPressureKpa = value as? Int)
+                ELM327Protocol.PID.THROTTLE_RELATIVE -> current.copy(throttleRelativePercent = value as? Float)
+                ELM327Protocol.PID.THROTTLE_B -> current.copy(throttleBPercent = value as? Float)
+                ELM327Protocol.PID.THROTTLE_COMMANDED -> current.copy(throttleCommandedPercent = value as? Float)
+                ELM327Protocol.PID.ACCEL_PEDAL_D -> current.copy(accelPedalDPercent = value as? Float)
+                ELM327Protocol.PID.ACCEL_PEDAL_E -> current.copy(accelPedalEPercent = value as? Float)
+                ELM327Protocol.PID.ACCEL_PEDAL_F -> current.copy(accelPedalFPercent = value as? Float)
+                ELM327Protocol.PID.ACCEL_PEDAL_RELATIVE -> current.copy(accelPedalRelativePercent = value as? Float)
                 ELM327Protocol.PID.FUEL_PRESSURE -> current.copy(fuelPressureKpa = value as? Int)
                 else -> current
             }

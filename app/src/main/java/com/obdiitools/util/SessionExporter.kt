@@ -131,6 +131,7 @@ object SessionExporter {
         if (options.includeObdTelemetry) columns += listOf(
             "rpm", "speed_kph", "coolant_c", "throttle_pct", "engine_load_pct",
             "maf_g_s", "fuel_level_pct", "battery_v", "ambient_temp_c",
+            "stft_b1_pct", "ltft_b1_pct", "stft_b2_pct", "ltft_b2_pct", "timing_advance_deg", "intake_air_temp_c", "throttle_relative_pct", "throttle_b_pct", "throttle_commanded_pct", "accel_pedal_d_pct", "accel_pedal_e_pct", "accel_pedal_f_pct", "accel_pedal_relative_pct",
         )
         if (options.includeCvtTelemetry) {
             columns += listOf("cvt_speed_kph", "cvt_speed_aux_byte6_raw")
@@ -186,6 +187,19 @@ object SessionExporter {
                 pt.fuelLevelPercent?.let { "%.1f".format(Locale.US, it) }.orEmpty(),
                 pt.batteryVoltage?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
                 pt.ambientTempC?.toString().orEmpty(),
+                pt.stftBank1Pct?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.ltftBank1Pct?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.stftBank2Pct?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.ltftBank2Pct?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.timingAdvanceDeg?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.intakeAirTempC?.toString().orEmpty(),
+                pt.throttleRelativePercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.throttleBPercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.throttleCommandedPercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.accelPedalDPercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.accelPedalEPercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.accelPedalFPercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
+                pt.accelPedalRelativePercent?.let { "%.2f".format(Locale.US, it) }.orEmpty(),
             )
             if (options.includeCvtTelemetry) {
                 row += listOf(

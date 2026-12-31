@@ -25,6 +25,14 @@ data class OBDData(
     val o2Bank1S2Volts: Float? = null,
     val o2Bank2S1Volts: Float? = null,
     val o2Bank2S2Volts: Float? = null,
+    // Pedal vs throttle (low-power diagnosis)
+    val throttleRelativePercent: Float? = null,
+    val throttleBPercent: Float? = null,
+    val throttleCommandedPercent: Float? = null,
+    val accelPedalDPercent: Float? = null,
+    val accelPedalEPercent: Float? = null,
+    val accelPedalFPercent: Float? = null,
+    val accelPedalRelativePercent: Float? = null,
 )
 
 data class DtcCause(

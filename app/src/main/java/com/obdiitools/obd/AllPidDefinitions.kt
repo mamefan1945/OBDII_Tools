@@ -201,6 +201,9 @@ object AllPidDefinitions {
         pid("014A", "Accelerator Pedal Position E", "Pedal E", PidCategory.THROTTLE_LOAD, "%", 0f, 100f) { r ->
             bytes(r, 1).firstOrNull()?.let { it * 100f / 255f }
         },
+        pid("014B", "Accelerator Pedal Position F", "Pedal F", PidCategory.THROTTLE_LOAD, "%", 0f, 100f) { r ->
+            bytes(r, 1).firstOrNull()?.let { it * 100f / 255f }
+        },
         pid("015A", "Relative Accelerator Pedal Position", "Rel Pedal", PidCategory.THROTTLE_LOAD, "%", 0f, 100f) { r ->
             bytes(r, 1).firstOrNull()?.let { it * 100f / 255f }
         },

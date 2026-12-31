@@ -71,13 +71,39 @@ interface SessionDao {
             rpm = :rpm, speedKph = :speedKph, coolantTempC = :coolantTempC,
             throttlePercent = :throttlePercent, engineLoadPercent = :engineLoadPercent,
             mafGramsPerSec = :mafGramsPerSec, fuelLevelPercent = :fuelLevelPercent, batteryVoltage = :batteryVoltage,
-            ambientTempC = :ambientTempC
+            ambientTempC = :ambientTempC,
+            stftBank1Pct = :stftBank1Pct,
+            ltftBank1Pct = :ltftBank1Pct,
+            stftBank2Pct = :stftBank2Pct,
+            ltftBank2Pct = :ltftBank2Pct,
+            timingAdvanceDeg = :timingAdvanceDeg,
+            intakeAirTempC = :intakeAirTempC,
+            throttleRelativePercent = :throttleRelativePercent,
+            throttleBPercent = :throttleBPercent,
+            throttleCommandedPercent = :throttleCommandedPercent,
+            accelPedalDPercent = :accelPedalDPercent,
+            accelPedalEPercent = :accelPedalEPercent,
+            accelPedalFPercent = :accelPedalFPercent,
+            accelPedalRelativePercent = :accelPedalRelativePercent
         WHERE id = :id
     """)
     suspend fun updatePointWithObd(
         id: Long, obdTimestampMs: Long, rpm: Int?, speedKph: Int?, coolantTempC: Int?,
         throttlePercent: Float?, engineLoadPercent: Float?, mafGramsPerSec: Float?,
         fuelLevelPercent: Float?, batteryVoltage: Float?, ambientTempC: Int?,
+        stftBank1Pct: Float?, 
+        ltftBank1Pct: Float?, 
+        stftBank2Pct: Float?, 
+        ltftBank2Pct: Float?, 
+        timingAdvanceDeg: Float?, 
+        intakeAirTempC: Int?, 
+        throttleRelativePercent: Float?, 
+        throttleBPercent: Float?, 
+        throttleCommandedPercent: Float?, 
+        accelPedalDPercent: Float?, 
+        accelPedalEPercent: Float?, 
+        accelPedalFPercent: Float?, 
+        accelPedalRelativePercent: Float?,
     )
 
     @Query("""

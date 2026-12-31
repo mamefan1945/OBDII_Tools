@@ -127,6 +127,19 @@ object SessionBackup {
                         .put("fuelLevelPercent", p.fuelLevelPercent ?: JSONObject.NULL)
                         .put("batteryVoltage", p.batteryVoltage ?: JSONObject.NULL)
                         .put("ambientTempC", p.ambientTempC ?: JSONObject.NULL)
+                        .put("stftBank1Pct", p.stftBank1Pct ?: JSONObject.NULL)
+                        .put("ltftBank1Pct", p.ltftBank1Pct ?: JSONObject.NULL)
+                        .put("stftBank2Pct", p.stftBank2Pct ?: JSONObject.NULL)
+                        .put("ltftBank2Pct", p.ltftBank2Pct ?: JSONObject.NULL)
+                        .put("timingAdvanceDeg", p.timingAdvanceDeg ?: JSONObject.NULL)
+                        .put("intakeAirTempC", p.intakeAirTempC ?: JSONObject.NULL)
+                        .put("throttleRelativePercent", p.throttleRelativePercent ?: JSONObject.NULL)
+                        .put("throttleBPercent", p.throttleBPercent ?: JSONObject.NULL)
+                        .put("throttleCommandedPercent", p.throttleCommandedPercent ?: JSONObject.NULL)
+                        .put("accelPedalDPercent", p.accelPedalDPercent ?: JSONObject.NULL)
+                        .put("accelPedalEPercent", p.accelPedalEPercent ?: JSONObject.NULL)
+                        .put("accelPedalFPercent", p.accelPedalFPercent ?: JSONObject.NULL)
+                        .put("accelPedalRelativePercent", p.accelPedalRelativePercent ?: JSONObject.NULL)
                         .put("diagnosticEventType", p.diagnosticEventType ?: JSONObject.NULL)
                         .put("diagnosticEventDetail", p.diagnosticEventDetail ?: JSONObject.NULL)
                         .put("cvtSpeedKph", p.cvtSpeedKph ?: JSONObject.NULL)
@@ -281,6 +294,19 @@ object SessionBackup {
                 fuelLevelPercent = o.nullableFloat("fuelLevelPercent"),
                 batteryVoltage = o.nullableFloat("batteryVoltage"),
                 ambientTempC = o.nullableInt("ambientTempC"),
+                stftBank1Pct = o.nullableFloat("stftBank1Pct"),
+                ltftBank1Pct = o.nullableFloat("ltftBank1Pct"),
+                stftBank2Pct = o.nullableFloat("stftBank2Pct"),
+                ltftBank2Pct = o.nullableFloat("ltftBank2Pct"),
+                timingAdvanceDeg = o.nullableFloat("timingAdvanceDeg"),
+                intakeAirTempC = o.nullableInt("intakeAirTempC"),
+                throttleRelativePercent = o.nullableFloat("throttleRelativePercent"),
+                throttleBPercent = o.nullableFloat("throttleBPercent"),
+                throttleCommandedPercent = o.nullableFloat("throttleCommandedPercent"),
+                accelPedalDPercent = o.nullableFloat("accelPedalDPercent"),
+                accelPedalEPercent = o.nullableFloat("accelPedalEPercent"),
+                accelPedalFPercent = o.nullableFloat("accelPedalFPercent"),
+                accelPedalRelativePercent = o.nullableFloat("accelPedalRelativePercent"),
                 diagnosticEventType = o.nullableString("diagnosticEventType"),
                 diagnosticEventDetail = o.nullableString("diagnosticEventDetail"),
                 cvtSpeedKph = o.nullableInt("cvtSpeedKph"),
@@ -358,6 +384,19 @@ object SessionBackup {
                     fuelLevelPercent = cell("fuel_level_pct")?.toFloatOrNull(),
                     batteryVoltage = cell("battery_v")?.toFloatOrNull(),
                     ambientTempC = cell("ambient_temp_c")?.toIntOrNull(),
+                    stftBank1Pct = cell("stft_b1_pct")?.toFloatOrNull(),
+                    ltftBank1Pct = cell("ltft_b1_pct")?.toFloatOrNull(),
+                    stftBank2Pct = cell("stft_b2_pct")?.toFloatOrNull(),
+                    ltftBank2Pct = cell("ltft_b2_pct")?.toFloatOrNull(),
+                    timingAdvanceDeg = cell("timing_advance_deg")?.toFloatOrNull(),
+                    intakeAirTempC = cell("intake_air_temp_c")?.toIntOrNull(),
+                    throttleRelativePercent = cell("throttle_relative_pct")?.toFloatOrNull(),
+                    throttleBPercent = cell("throttle_b_pct")?.toFloatOrNull(),
+                    throttleCommandedPercent = cell("throttle_commanded_pct")?.toFloatOrNull(),
+                    accelPedalDPercent = cell("accel_pedal_d_pct")?.toFloatOrNull(),
+                    accelPedalEPercent = cell("accel_pedal_e_pct")?.toFloatOrNull(),
+                    accelPedalFPercent = cell("accel_pedal_f_pct")?.toFloatOrNull(),
+                    accelPedalRelativePercent = cell("accel_pedal_relative_pct")?.toFloatOrNull(),
                     diagnosticEventType = cell("diagnostic_event_type"),
                     diagnosticEventDetail = cell("diagnostic_event_detail"),
                     cvtSpeedKph = cell("cvt_speed_kph")?.toIntOrNull(),

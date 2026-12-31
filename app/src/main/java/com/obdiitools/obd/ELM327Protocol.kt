@@ -39,6 +39,13 @@ object ELM327Protocol {
         const val FUEL_LEVEL    = "012F"
         const val BARO_PRESSURE = "0133"
         const val AMBIENT_TEMP  = "0146"
+        const val THROTTLE_RELATIVE = "0145"
+        const val THROTTLE_B    = "0147"
+        const val ACCEL_PEDAL_D = "0149"
+        const val ACCEL_PEDAL_E = "014A"
+        const val ACCEL_PEDAL_F = "014B"
+        const val THROTTLE_COMMANDED = "014C"
+        const val ACCEL_PEDAL_RELATIVE = "015A"
         const val OIL_TEMP      = "015C"
         const val READINESS     = "0101"
 
@@ -60,6 +67,11 @@ object ELM327Protocol {
         PID.ENGINE_LOAD, PID.MAF, PID.INTAKE_TEMP, PID.TIMING_ADV, PID.FUEL_LEVEL, PID.AMBIENT_TEMP,
         PID.OIL_TEMP, PID.BARO_PRESSURE, PID.FUEL_PRESSURE,
         PID.STFT_BANK1, PID.LTFT_BANK1, PID.STFT_BANK2, PID.LTFT_BANK2,
+        // Pedal vs throttle: distinguishes driver demand from plate opening
+        // (low-power diagnosis). Supported-PID gating drops unsupported ones.
+        PID.ACCEL_PEDAL_D, PID.ACCEL_PEDAL_E, PID.THROTTLE_RELATIVE,
+        PID.THROTTLE_COMMANDED, PID.THROTTLE_B, PID.ACCEL_PEDAL_F,
+        PID.ACCEL_PEDAL_RELATIVE,
         PID.O2_B1S1, PID.O2_B1S2, PID.O2_B2S1, PID.O2_B2S2,
     )
 
@@ -252,7 +264,9 @@ object ELM327Protocol {
                     val a = extractBytes(mode01Response, 1).firstOrNull() ?: return null
                     a - 40
                 }
-                PID.THROTTLE -> {
+                PID.THROTTLE, PID.THROTTLE_RELATIVE, PID.THROTTLE_B,
+                PID.THROTTLE_COMMANDED, PID.ACCEL_PEDAL_D, PID.ACCEL_PEDAL_E,
+                PID.ACCEL_PEDAL_F, PID.ACCEL_PEDAL_RELATIVE -> {
                     val a = extractBytes(mode01Response, 1).firstOrNull()?.toFloat() ?: return null
                     (a * 100f) / 255f
                 }

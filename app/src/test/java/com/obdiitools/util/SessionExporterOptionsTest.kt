@@ -24,6 +24,8 @@ class SessionExporterOptionsTest {
         diagnosticEventDetail = "VIN and ECU evidence",
         linearAccelerationX = 1.25f,
         gyroscopeX = 0.5f,
+        stftBank1Pct = 4.5f, ltftBank1Pct = 12.5f, timingAdvanceDeg = 18.5f,
+        intakeAirTempC = 31, throttleRelativePercent = 42f, accelPedalDPercent = 98f,
     )
 
     @Test
@@ -105,4 +107,28 @@ class SessionExporterOptionsTest {
         assertFalse(csv.contains("0.50000"))
     }
 
+}
+
+class SessionExporterDiagnosticColumnsTest {
+    @Test
+    fun diagnosticColumnsPresentAndAligned() {
+        val session = SessionEntity(startTimeMs = 1_000L, endTimeMs = 2_000L)
+        val point = SessionDataPoint(
+            sessionId = 1L, timestampMs = 1_000L,
+            stftBank1Pct = 4.5f, ltftBank1Pct = 12.5f, timingAdvanceDeg = 18.5f,
+            intakeAirTempC = 31, throttleRelativePercent = 42f, accelPedalDPercent = 98f,
+        )
+        val csv = SessionExporter.buildCsv(session, listOf(point), SessionShareOptions())
+        val header = csv.lineSequence().first { it.startsWith("timestamp_ms,") }
+        val row = csv.lineSequence().first { it.startsWith("1000,") }
+        for (col in listOf("stft_b1_pct","ltft_b1_pct","stft_b2_pct","ltft_b2_pct",
+            "timing_advance_deg","intake_air_temp_c","throttle_relative_pct","throttle_b_pct",
+            "throttle_commanded_pct","accel_pedal_d_pct","accel_pedal_e_pct",
+            "accel_pedal_f_pct","accel_pedal_relative_pct")) {
+            assertTrue(header.contains(col))
+        }
+        assertEquals(header.split(",").size, row.split(",").size)
+        assertTrue(row.contains("12.50"))
+        assertTrue(row.contains("98.00"))
+    }
 }
